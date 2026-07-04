@@ -1,0 +1,599 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ForeSight — Driver Display</title>
+<style>
+  :root {
+    --bg: #05070d;
+    --panel: #080d18;
+    --line: #12203a;
+    --cyan: #22d3ee;
+    --amber: #f5b301;
+    --red: #ff3a3a;
+    --green: #22c55e;
+    --text: #dbe6f5;
+    --muted: #4d5e7a;
+    --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; background: var(--bg); }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
+
+  /* ── TOP STATUS BAR ─────────────────────────────────────────────── */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 20px;
+    background: rgba(8, 13, 24, 0.92);
+    border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+  }
+  .tb-brand {
+    display: flex; align-items: center; gap: 8px;
+    font-weight: 800; font-size: 13px; letter-spacing: .2em;
+    text-transform: uppercase; color: var(--cyan);
+  }
+  .tb-brand .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--green); box-shadow: 0 0 8px var(--green);
+    animation: blink 2s ease-in-out infinite;
+  }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.4} }
+  .tb-sep { color: var(--muted); margin: 0 4px; font-size: 11px; }
+  .tb-mesh { font-size: 11px; color: var(--muted); font-weight: 500; }
+
+  .tb-stats {
+    display: flex; align-items: center; gap: 22px;
+  }
+  .tb-stat {
+    display: flex; align-items: center; gap: 5px;
+    font-size: 12px; font-weight: 700;
+    font-family: var(--mono); letter-spacing: .06em;
+  }
+  .tb-stat .ico { font-size: 13px; }
+  .tb-stat .val { color: var(--text); }
+  .tb-stat .unit { color: var(--muted); font-size: 10px; font-weight: 500; }
+
+  /* ── MAIN LAYOUT ────────────────────────────────────────────────── */
+  .main {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+  }
+
+  /* ── LEFT: MAP VIEW ─────────────────────────────────────────────── */
+  .mapview {
+    flex: 0 0 58%;
+    position: relative;
+    background: #040609;
+    overflow: hidden;
+  }
+  .mapview canvas { display: block; width: 100%; height: 100%; }
+
+  /* road overlay labels */
+  .map-label {
+    position: absolute;
+    font-size: 11px; font-weight: 700;
+    font-family: var(--mono); letter-spacing: .14em;
+    color: rgba(92,107,133,.85);
+    text-transform: uppercase;
+  }
+  .map-label.nh { bottom: 14px; left: 16px; }
+  .map-label.lane { bottom: 14px; right: 16px; }
+
+  /* distance arc overlay */
+  .dist-arc {
+    position: absolute;
+    bottom: 38px; left: 50%;
+    transform: translateX(-50%);
+    font-size: 11px; font-family: var(--mono); font-weight: 700;
+    letter-spacing: .16em; color: rgba(255,58,58,.75);
+    text-transform: uppercase;
+    animation: fadeinout 1.4s ease-in-out infinite;
+  }
+  @keyframes fadeinout { 0%,100%{opacity:.5} 50%{opacity:1} }
+
+  /* ── RIGHT: ALERT PANEL ─────────────────────────────────────────── */
+  .panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    background: linear-gradient(160deg, #080d18 0%, #050810 100%);
+    border-left: 1px solid var(--line);
+    overflow: hidden;
+  }
+
+  /* alert card */
+  .alert-card {
+    margin: 14px 14px 0;
+    border-radius: 14px;
+    padding: 16px 18px 15px;
+    border: 1px solid rgba(255,58,58,.5);
+    background: rgba(255,40,40,.06);
+    position: relative;
+    overflow: hidden;
+    animation: card-pulse 1.1s ease-in-out infinite;
+  }
+  @keyframes card-pulse {
+    0%,100% { box-shadow: 0 0 0 0 rgba(255,58,58,0); }
+    50%      { box-shadow: 0 0 22px 4px rgba(255,58,58,.18); }
+  }
+  .alert-card::before {
+    content: '';
+    position: absolute; top: 0; left: 0; right: 0; height: 2px;
+    background: linear-gradient(90deg, transparent, var(--red), transparent);
+    animation: scan-line 2s linear infinite;
+  }
+  @keyframes scan-line { 0%{opacity:0} 40%{opacity:1} 100%{opacity:0} }
+
+  .ac-header {
+    display: flex; align-items: center; gap: 10px;
+    margin-bottom: 12px;
+  }
+  .ac-icon {
+    width: 30px; height: 30px; border-radius: 8px;
+    background: rgba(255,58,58,.2); border: 1px solid rgba(255,58,58,.5);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 15px; flex-shrink: 0;
+  }
+  .ac-title {
+    font-size: 11px; font-weight: 800; letter-spacing: .22em;
+    text-transform: uppercase; color: var(--red);
+  }
+  .ac-sub {
+    font-size: 10px; color: var(--muted); letter-spacing: .12em;
+    font-family: var(--mono); margin-top: 1px;
+  }
+
+  /* big distance */
+  .ac-distance {
+    display: flex; align-items: baseline; justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .ac-dist-num {
+    font-size: 80px; font-weight: 900; line-height: .85;
+    color: var(--red); letter-spacing: -.03em;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 0 40px rgba(255,58,58,.4);
+  }
+  .ac-dist-unit { font-size: 24px; font-weight: 600; color: var(--muted); margin-left: 6px; }
+  .ac-ttc {
+    font-family: var(--mono); font-size: 14px; font-weight: 700;
+    color: rgba(255,100,100,.85); align-self: flex-start; padding-top: 8px;
+    letter-spacing: .1em;
+  }
+
+  /* divider */
+  .ac-div { height: 1px; background: rgba(255,58,58,.2); margin-bottom: 12px; }
+
+  /* action items */
+  .ac-actions { display: flex; flex-direction: column; gap: 7px; margin-bottom: 13px; }
+  .ac-action {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 12px; border-radius: 9px;
+    border: 1px solid var(--line);
+    background: rgba(255,255,255,.03);
+    font-size: 13px; font-weight: 600;
+  }
+  .ac-action .a-ico {
+    width: 26px; height: 26px; border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 14px; flex-shrink: 0;
+    background: rgba(255,255,255,.06);
+  }
+
+  /* confirm badge */
+  .ac-confirm {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 11px; font-weight: 700; letter-spacing: .1em;
+    text-transform: uppercase; color: var(--green);
+    font-family: var(--mono);
+  }
+  .ac-confirm .cc-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--green); box-shadow: 0 0 6px var(--green);
+    flex-shrink: 0;
+  }
+
+  /* consensus strip */
+  .con-strip {
+    margin: 10px 14px 0;
+    padding: 9px 14px;
+    border-radius: 9px;
+    background: rgba(11,18,32,.7);
+    border: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .con-label {
+    font-size: 10px; letter-spacing: .18em; color: var(--muted);
+    text-transform: uppercase; font-family: var(--mono);
+  }
+  .con-segs { display: flex; gap: 5px; }
+  .cseg {
+    width: 30px; height: 7px; border-radius: 3px;
+    background: #111a2b; border: 1px solid var(--line);
+  }
+  .cseg.on  { background: var(--amber); border-color: var(--amber); box-shadow: 0 0 6px rgba(245,179,1,.5); }
+  .cseg.hit { background: var(--red);   border-color: var(--red);   box-shadow: 0 0 6px rgba(255,58,58,.6); }
+  .con-val {
+    font-size: 11px; font-weight: 700; color: var(--red);
+    font-family: var(--mono); letter-spacing: .1em;
+  }
+
+  /* speed & heading mini cells */
+  .telem {
+    display: flex; gap: 0;
+    margin: 10px 14px 0;
+    border-radius: 9px; overflow: hidden;
+    border: 1px solid var(--line);
+  }
+  .tcell {
+    flex: 1; padding: 8px 0; text-align: center;
+    border-right: 1px solid var(--line);
+  }
+  .tcell:last-child { border-right: none; }
+  .tcell .tk { font-size: 9px; letter-spacing: .18em; color: var(--muted); text-transform: uppercase; }
+  .tcell .tv { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .tcell .tv small { font-size: 10px; color: var(--muted); font-weight: 600; }
+
+  /* live feed */
+  .feed {
+    flex: 1; min-height: 0;
+    margin: 10px 14px 0;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: rgba(8,13,24,.8);
+    overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+  .feed-head {
+    font-size: 9px; letter-spacing: .2em; color: var(--muted);
+    text-transform: uppercase; font-family: var(--mono);
+    padding: 7px 12px 5px;
+    border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+  }
+  .feed-rows { flex: 1; overflow: hidden; padding: 5px 8px; }
+  .frow {
+    font-size: 10px; line-height: 1.7;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-family: var(--mono);
+  }
+  .frow .fd { display: inline-block; width: 22px; font-weight: 800; }
+  .frow.rx .fd { color: var(--cyan); }
+  .frow.tx .fd { color: var(--green); }
+  .frow .fw { color: var(--text); }
+  .frow .fa { color: var(--muted); }
+  .frow .fh { color: #60a5fa; }
+  .frow .fg { color: var(--muted); }
+
+  /* bottom footer */
+  .panel-foot {
+    padding: 8px 14px;
+    border-top: 1px solid var(--line);
+    font-size: 9px; letter-spacing: .14em; color: var(--muted);
+    text-transform: uppercase; font-family: var(--mono);
+    display: flex; justify-content: space-between;
+    flex-shrink: 0;
+  }
+</style>
+</head>
+<body>
+
+<!-- TOP STATUS BAR -->
+<div class="topbar">
+  <div class="tb-brand">
+    <span class="dot"></span>
+    ForeSight V2V
+    <span class="tb-sep">·</span>
+    <span class="tb-mesh">mesh active</span>
+  </div>
+  <div class="tb-stats">
+    <div class="tb-stat"><span class="ico">📶</span><span class="val" id="tbCars">3</span><span class="unit">&nbsp;cars</span></div>
+    <div class="tb-stat"><span class="ico">🕐</span><span class="val" id="tbTime">--:--</span></div>
+    <div class="tb-stat"><span class="val" id="tbSpeed">62</span><span class="unit">&nbsp;km/h</span></div>
+  </div>
+</div>
+
+<!-- MAIN -->
+<div class="main">
+
+  <!-- LEFT MAP -->
+  <div class="mapview">
+    <canvas id="roadCanvas"></canvas>
+    <span class="map-label nh">NH-48 · lane 2</span>
+    <span class="dist-arc" id="distArc">⚠ 180 m ahead</span>
+  </div>
+
+  <!-- RIGHT ALERT PANEL -->
+  <div class="panel">
+
+    <!-- ALERT CARD -->
+    <div class="alert-card">
+      <div class="ac-header">
+        <div class="ac-icon">⚠️</div>
+        <div>
+          <div class="ac-title">Pothole ahead</div>
+          <div class="ac-sub">Hazard confirmed · swarm consensus</div>
+        </div>
+      </div>
+
+      <div class="ac-distance">
+        <div>
+          <span class="ac-dist-num" id="distNum">180</span><span class="ac-dist-unit">m</span>
+        </div>
+        <span class="ac-ttc" id="ttcVal">~10 s</span>
+      </div>
+
+      <div class="ac-div"></div>
+
+      <div class="ac-actions">
+        <div class="ac-action">
+          <div class="a-ico">↙</div>
+          <span>Move to lane 1 to avoid</span>
+        </div>
+        <div class="ac-action">
+          <div class="a-ico">⬇</div>
+          <span>Reduce speed to 40 km/h</span>
+        </div>
+      </div>
+
+      <div class="ac-confirm">
+        <span class="cc-dot"></span>
+        <span>Confirmed by 3 vehicles · no cloud</span>
+      </div>
+    </div>
+
+    <!-- CONSENSUS STRIP -->
+    <div class="con-strip">
+      <span class="con-label">Swarm consensus</span>
+      <div class="con-segs">
+        <div class="cseg hit"></div>
+        <div class="cseg hit"></div>
+        <div class="cseg hit"></div>
+      </div>
+      <span class="con-val">3 / 3 locked</span>
+    </div>
+
+    <!-- TELEMETRY -->
+    <div class="telem">
+      <div class="tcell">
+        <div class="tk">Speed</div>
+        <div class="tv"><span id="tSpeed">62</span> <small>km/h</small></div>
+      </div>
+      <div class="tcell">
+        <div class="tk">Heading</div>
+        <div class="tv"><span id="tHdg">312</span><small>°</small></div>
+      </div>
+      <div class="tcell">
+        <div class="tk">Grid cell</div>
+        <div class="tv" style="font-size:11px; padding-top:5px; font-family:var(--mono)">22.5633_88.4821</div>
+      </div>
+    </div>
+
+    <!-- LIVE PACKET FEED -->
+    <div class="feed">
+      <div class="feed-head">V2V packets (live)</div>
+      <div class="feed-rows" id="feedRows"></div>
+    </div>
+
+    <div class="panel-foot">
+      <span>0 servers · 0 cloud · peer-to-peer</span>
+      <span id="footVeh">CAR_04</span>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+// ── Clock & speed ─────────────────────────────────────────────────
+function clock(){
+  const n=new Date();
+  return n.getHours().toString().padStart(2,"0")+":"+n.getMinutes().toString().padStart(2,"0");
+}
+
+// ── Canvas: top-down road ─────────────────────────────────────────
+const cv = document.getElementById("roadCanvas");
+const ctx = cv.getContext("2d");
+let W=0, H=0, DPR=1, dashOff=0;
+
+function resize(){
+  DPR = window.devicePixelRatio || 1;
+  W = cv.clientWidth; H = cv.clientHeight;
+  cv.width = W*DPR; cv.height = H*DPR;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener("resize", resize); resize();
+
+const ROAD_W = 110;
+function roadL(){ return (W - ROAD_W) / 2; }
+const LANE_W = ROAD_W / 2;
+
+// pothole position (animates closer)
+let potholeY = H * 0.28;
+let egoY = H * 0.72;
+let dashPhase = 0;
+let ripples = [];
+
+function drawTopDown(){
+  // bg
+  ctx.fillStyle = "#04060b";
+  ctx.fillRect(0,0,W,H);
+
+  const rl = roadL();
+
+  // road surface
+  const rg = ctx.createLinearGradient(rl,0,rl+ROAD_W,0);
+  rg.addColorStop(0,"#0b1521"); rg.addColorStop(.5,"#0f1a28"); rg.addColorStop(1,"#0b1521");
+  ctx.fillStyle = rg;
+  ctx.fillRect(rl,0,ROAD_W,H);
+
+  // edge glow lines
+  ctx.shadowColor = "rgba(34,211,238,.4)";
+  ctx.shadowBlur = 8;
+  ctx.strokeStyle = "rgba(34,211,238,.55)";
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(rl,0); ctx.lineTo(rl,H); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(rl+ROAD_W,0); ctx.lineTo(rl+ROAD_W,H); ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // dashed lane divider
+  const cx = rl + LANE_W;
+  const DASH=28, GAP=18, CYCLE=DASH+GAP;
+  ctx.setLineDash([DASH,GAP]);
+  ctx.lineDashOffset = -dashOff;
+  ctx.strokeStyle = "rgba(226,240,255,.18)";
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(cx,0); ctx.lineTo(cx,H); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // pothole hazard
+  const hx = rl + LANE_W + LANE_W/2; // right lane center
+  const hy = potholeY;
+  // glow
+  const hg = ctx.createRadialGradient(hx,hy,0,hx,hy,28);
+  hg.addColorStop(0,"rgba(255,58,58,.35)"); hg.addColorStop(1,"rgba(255,58,58,0)");
+  ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(hx,hy,28,0,Math.PI*2); ctx.fill();
+  // ellipse
+  ctx.strokeStyle = "#ff3a3a"; ctx.lineWidth = 2.5;
+  ctx.shadowColor = "#ff3a3a"; ctx.shadowBlur = 12;
+  ctx.beginPath(); ctx.ellipse(hx,hy,12,7,0,0,Math.PI*2); ctx.stroke();
+  ctx.shadowBlur = 0;
+  // dashed warning box
+  ctx.setLineDash([6,5]);
+  ctx.strokeStyle = "rgba(255,58,58,.65)"; ctx.lineWidth = 1.5;
+  ctx.strokeRect(hx-20, hy-18, 40, 36);
+  ctx.setLineDash([]);
+  // label
+  ctx.fillStyle = "rgba(255,80,80,.9)";
+  ctx.font = "bold 9px ui-monospace,Consolas,monospace";
+  ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+  ctx.fillText("POTHOLE", hx, hy-22);
+
+  // V2V ripples
+  for(const r of ripples){
+    const rr = r.t*60, al = (1-r.t)*0.6;
+    ctx.beginPath(); ctx.arc(hx,hy,rr,0,Math.PI*2);
+    ctx.strokeStyle = `rgba(34,211,238,${al})`; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+
+  // ego car (player vehicle)
+  const ex = rl + LANE_W + LANE_W/2;
+  drawCar(ex, egoY, "#0ea5e9", "#22d3ee", "CAR_04");
+
+  // thread line from ego to pothole (distance indicator)
+  ctx.setLineDash([4,6]);
+  ctx.strokeStyle = "rgba(255,58,58,.3)"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(ex, egoY - 26); ctx.lineTo(hx, hy + 12); ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawCar(cx, cy, fill, glow, label){
+  const CW=22, CH=40;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.shadowColor = glow; ctx.shadowBlur = 16;
+  ctx.fillStyle = fill;
+  roundRect(-CW/2,-CH/2,CW,CH,5); ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = "rgba(255,255,255,.18)"; ctx.lineWidth = 1; ctx.stroke();
+  // windshield
+  ctx.fillStyle = "rgba(0,0,0,.4)";
+  roundRect(-CW/2+3,-CH/2+3,CW-6,12,2); ctx.fill();
+  // front triangle
+  ctx.fillStyle = "rgba(255,255,255,.5)";
+  ctx.beginPath(); ctx.moveTo(0,-CH/2-5); ctx.lineTo(-4,-CH/2+1); ctx.lineTo(4,-CH/2+1); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = "rgba(219,230,245,.85)";
+  ctx.font = "bold 9px ui-monospace,Consolas,monospace";
+  ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+  ctx.fillText(label, cx, cy - CH/2 - 8);
+}
+
+function roundRect(x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y); ctx.lineTo(x+w-r,y); ctx.quadraticCurveTo(x+w,y,x+w,y+r);
+  ctx.lineTo(x+w,y+h-r); ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+  ctx.lineTo(x+r,y+h); ctx.quadraticCurveTo(x,y+h,x,y+h-r);
+  ctx.lineTo(x,y+r); ctx.quadraticCurveTo(x,y,x+r,y);
+  ctx.closePath();
+}
+
+// ── Simulated live packet feed ────────────────────────────────────
+const PACKETS = [
+  {dir:"RX", who:"TRUCK_01", hz:"POTHOLE", gid:"22.5633_88.4821"},
+  {dir:"RX", who:"CAR_02",   hz:"POTHOLE", gid:"22.5633_88.4821"},
+  {dir:"RX", who:"TRUCK_03", hz:"POTHOLE", gid:"22.5633_88.4821"},
+  {dir:"TX", who:"CAR_04",   hz:"TELEMETRY", gid:"22.5629_88.4819"},
+  {dir:"RX", who:"TRUCK_01", hz:"TELEMETRY", gid:"22.5630_88.4820"},
+  {dir:"RX", who:"CAR_02",   hz:"TELEMETRY", gid:"22.5631_88.4820"},
+];
+let pkIdx = 0;
+const feedEl = document.getElementById("feedRows");
+const feedBuf = [];
+
+function addPacket(){
+  const p = PACKETS[pkIdx % PACKETS.length]; pkIdx++;
+  feedBuf.unshift(p);
+  if(feedBuf.length > 8) feedBuf.pop();
+  feedEl.innerHTML = feedBuf.map(e=>{
+    const d = e.dir.toLowerCase();
+    return `<div class="frow ${d}"><span class="fd">${e.dir}</span><span class="fw">${e.who}</span> <span class="fa">→</span> <span class="fh">${e.hz}</span> <span class="fg">@ ${e.gid}</span></div>`;
+  }).join("");
+  // ripple on RX
+  if(p.dir === "RX") ripples.push({t:0});
+}
+
+// ── Animation loop ────────────────────────────────────────────────
+let last = 0;
+const SPEED_MPS = 62 / 3.6;   // 62 km/h
+const PX_PER_M  = 2;
+
+function frame(now){
+  requestAnimationFrame(frame);
+  const dt = Math.min((now - last) / 1000, 0.05); last = now;
+
+  // road scroll
+  dashOff = (dashOff + dt * 33) % (28+18);
+
+  // pothole approaches (fixed position, road scrolls)
+  // We keep pothole at fixed canvas Y for visual stability — road dashes scroll instead.
+  // But animate a slow drift so it feels alive.
+  potholeY = H * 0.28 + Math.sin(now * 0.0006) * 3;
+
+  // distance counter: starts at 180m, counts down at 62 km/h
+  const elapsed = (now - startT) / 1000;
+  const dist = Math.max(0, 180 - SPEED_MPS * elapsed % 180);
+  const ttc = dist > 1 ? Math.round(dist / SPEED_MPS) : 0;
+
+  document.getElementById("distNum").textContent = Math.round(dist);
+  document.getElementById("ttcVal").textContent  = ttc > 0 ? "~" + ttc + " s" : "NOW";
+  document.getElementById("distArc").textContent = dist > 1 ? "⚠ " + Math.round(dist) + " m ahead" : "⚠ HAZARD NOW";
+  document.getElementById("tbTime").textContent  = clock();
+
+  ripples.forEach(r => r.t += dt * 1.2);
+  ripples = ripples.filter(r => r.t < 1);
+
+  drawTopDown();
+}
+
+// ── Start ─────────────────────────────────────────────────────────
+const startT = performance.now();
+// add packets periodically
+setInterval(addPacket, 900);
+addPacket(); addPacket(); addPacket();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

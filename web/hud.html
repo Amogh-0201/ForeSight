@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ForeSight V2V — Driver HUD</title>
+<style>
+  /* Fully self-contained + offline: no external fonts, images, or scripts.
+     Everything the HUD shows is derived from the vehicle's real WebSocket
+     snapshot feed (the same feed the dashboards use) — nothing is scripted. */
+  :root{
+    --bg:#05070d; --bg2:#0a0f1a; --panel:#0b1220; --line:#16233b;
+    --cyan:#22d3ee; --blue:#38bdf8; --amber:#f5b301; --red:#ff4242;
+    --green:#22c55e; --text:#dbe6f5; --muted:#5c6b85;
+  }
+  *{box-sizing:border-box; margin:0; padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--bg); color:var(--text); overflow:hidden;
+    font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .stage{display:flex; height:100vh; width:100vw}
+
+  /* ---- Left: the driver HUD ------------------------------------------- */
+  .hud{position:relative; flex:0 0 65%; overflow:hidden; background:#04060b}
+  #road{position:absolute; inset:0; width:100%; height:100%}
+  .hud-overlay{position:absolute; inset:0; pointer-events:none;
+    display:flex; flex-direction:column; justify-content:space-between}
+
+  .topbar{display:flex; justify-content:space-between; align-items:flex-start; padding:22px 26px}
+  .pill{display:inline-flex; align-items:center; gap:10px; padding:10px 18px;
+    border-radius:999px; font-weight:700; letter-spacing:.12em; font-size:14px;
+    text-transform:uppercase; border:1px solid var(--line);
+    background:rgba(6,12,22,.72); backdrop-filter:blur(2px)}
+  .pill .dot{width:10px; height:10px; border-radius:50%}
+  .pill.scan{color:var(--green); border-color:rgba(34,197,94,.5)}
+  .pill.scan .dot{background:var(--green); box-shadow:0 0 12px var(--green)}
+  .pill.pend{color:var(--amber); border-color:rgba(245,179,1,.6)}
+  .pill.pend .dot{background:var(--amber); box-shadow:0 0 12px var(--amber)}
+  .pill.conf{color:#fff; background:rgba(255,66,66,.16); border-color:rgba(255,66,66,.8)}
+  .pill.conf .dot{background:var(--red); box-shadow:0 0 14px var(--red)}
+
+  .veh{display:flex; flex-direction:column; align-items:flex-end; gap:4px}
+  .veh .id{font-weight:800; font-size:20px; letter-spacing:.06em}
+  .veh .link{font-size:11px; letter-spacing:.16em; color:var(--muted);
+    display:flex; align-items:center; gap:7px; text-transform:uppercase}
+  .veh .link .ld{width:8px; height:8px; border-radius:50%; background:var(--muted)}
+  .veh .link.live .ld{background:var(--green); box-shadow:0 0 10px var(--green)}
+
+  /* Center hero readout */
+  .hero{position:absolute; left:0; right:0; top:34%; text-align:center;
+    transform:translateY(-50%); transition:opacity .3s}
+  .hero .label{font-size:15px; letter-spacing:.32em; text-transform:uppercase;
+    color:var(--muted); margin-bottom:2px}
+  .hero .num{font-weight:800; line-height:.9; font-variant-numeric:tabular-nums;
+    font-size:120px; letter-spacing:-.02em}
+  .hero .unit{font-size:34px; font-weight:600; color:var(--muted); margin-left:8px}
+  .hero .sub{margin-top:8px; font-size:20px; font-weight:700; letter-spacing:.18em;
+    text-transform:uppercase}
+  .hero.conf .num{color:var(--red); text-shadow:0 0 40px rgba(255,66,66,.55)}
+  .hero.conf .sub{color:var(--red)}
+  .hero.pend .num{color:var(--amber)}
+  .hero.pend .sub{color:var(--amber)}
+  .hero.scan .num{color:var(--green); font-size:60px}
+  .hero.scan .sub{color:var(--muted)}
+
+  /* Bottom telemetry strip */
+  .strip{display:flex; gap:0; padding:0 26px 24px; justify-content:center}
+  .strip .cells{display:flex; gap:14px; background:rgba(6,12,22,.68);
+    border:1px solid var(--line); border-radius:14px; padding:12px 20px}
+  .cell{min-width:96px; text-align:center}
+  .cell .k{font-size:10px; letter-spacing:.18em; color:var(--muted); text-transform:uppercase}
+  .cell .v{font-size:22px; font-weight:700; font-variant-numeric:tabular-nums; margin-top:3px}
+  .cell .v small{font-size:12px; color:var(--muted); font-weight:600}
+  .badge{margin-left:14px; align-self:center; font-size:11px; letter-spacing:.16em;
+    color:var(--cyan); border:1px solid rgba(34,211,238,.4); border-radius:10px;
+    padding:8px 12px; text-transform:uppercase}
+
+  /* ---- Right: the V2V engine ------------------------------------------ */
+  .engine{flex:1; min-width:0; background:linear-gradient(180deg,var(--bg2),var(--bg));
+    border-left:1px solid var(--line); display:flex; flex-direction:column;
+    font-family:ui-monospace,SFMono-Regular,Consolas,Menlo,monospace}
+  .engine h2{font-size:12px; letter-spacing:.24em; text-transform:uppercase;
+    color:var(--muted); padding:18px 18px 6px}
+  .esec{padding:6px 18px 14px; border-bottom:1px solid var(--line)}
+  .esec .title{font-size:11px; letter-spacing:.2em; color:var(--muted);
+    text-transform:uppercase; margin-bottom:9px; display:flex; justify-content:space-between}
+
+  .meter{display:flex; gap:6px; margin-bottom:8px}
+  .seg{flex:1; height:14px; border-radius:4px; background:#111a2b; border:1px solid var(--line)}
+  .seg.on{background:var(--amber); border-color:var(--amber); box-shadow:0 0 10px rgba(245,179,1,.5)}
+  .seg.full{background:var(--red); border-color:var(--red); box-shadow:0 0 10px rgba(255,66,66,.6)}
+  .meter-label{font-size:20px; font-weight:800}
+  .meter-label.conf{color:var(--red)} .meter-label.pend{color:var(--amber)}
+  .meter-label.idle{color:var(--muted)}
+
+  .hzrow{display:flex; justify-content:space-between; font-size:12px; padding:4px 0;
+    border-bottom:1px dotted rgba(92,107,133,.25)}
+  .hzrow .g{color:var(--text)} .hzrow .st{font-weight:700}
+  .st.CONFIRMED{color:var(--red)} .st.PENDING{color:var(--amber)}
+  .empty{color:var(--muted); font-size:12px; font-style:italic}
+
+  .feed{flex:1; overflow:hidden; padding:6px 18px 14px}
+  .feed .title{font-size:11px; letter-spacing:.2em; color:var(--muted);
+    text-transform:uppercase; margin-bottom:8px}
+  .pkt{font-size:12px; line-height:1.5; white-space:nowrap; overflow:hidden;
+    text-overflow:ellipsis; opacity:.92}
+  .pkt .dir{display:inline-block; width:26px; font-weight:800}
+  .pkt.rx .dir{color:var(--cyan)} .pkt.tx .dir{color:var(--green)}
+  .pkt .who{color:var(--text)} .pkt .arr{color:var(--muted)}
+  .pkt .hz{color:var(--blue)} .pkt .gid{color:var(--muted)}
+  .efoot{padding:12px 18px; font-size:10px; letter-spacing:.14em; color:var(--muted);
+    text-transform:uppercase; border-top:1px solid var(--line)}
+</style>
+</head>
+<body>
+<div class="stage">
+  <!-- Driver HUD -->
+  <div class="hud">
+    <canvas id="road"></canvas>
+    <div class="hud-overlay">
+      <div class="topbar">
+        <div id="pill" class="pill scan"><span class="dot"></span><span id="pillText">Scanning environment</span></div>
+        <div class="veh">
+          <div class="id" id="vehId">CONNECTING…</div>
+          <div class="link" id="link"><span class="ld"></span><span id="linkText">Link: waiting</span></div>
+        </div>
+      </div>
+      <div class="hero scan" id="hero">
+        <div class="label" id="heroLabel">Road ahead</div>
+        <div><span class="num" id="heroNum">CLEAR</span><span class="unit" id="heroUnit"></span></div>
+        <div class="sub" id="heroSub">Monitoring V2V</div>
+      </div>
+      <div class="strip">
+        <div class="cells">
+          <div class="cell"><div class="k">Speed</div><div class="v"><span id="spd">0</span> <small>km/h</small></div></div>
+          <div class="cell"><div class="k">Heading</div><div class="v"><span id="hdg">0</span><small>°</small></div></div>
+          <div class="cell"><div class="k">Grid cell</div><div class="v" style="font-size:14px" id="grid">—</div></div>
+        </div>
+        <div class="badge">No cloud · P2P V2V</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- V2V engine -->
+  <div class="engine">
+    <h2>V2V Engine · <span id="engId">—</span></h2>
+    <div class="esec">
+      <div class="title"><span>Consensus</span><span id="conState" class="">—</span></div>
+      <div class="meter" id="meter"></div>
+      <div class="meter-label idle" id="meterLabel">Awaiting reports</div>
+    </div>
+    <div class="esec">
+      <div class="title"><span>Local hazard map</span><span id="hzCount">0</span></div>
+      <div id="hzMap"><div class="empty">No hazards — road clear</div></div>
+    </div>
+    <div class="feed">
+      <div class="title">V2V packets (live)</div>
+      <div id="feed"><div class="empty">No traffic on the channel…</div></div>
+    </div>
+    <div class="efoot">0 servers · 0 cloud · 0 cell towers</div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---- config: which vehicle's live feed to attach to ----------------------
+const WS_PORT = new URLSearchParams(location.search).get("ws") || "8804";
+const WS_URL = "ws://localhost:" + WS_PORT;
+const PENDING_RANGE_M = 300;   // show an amber "pending ahead" within this range
+const EARTH = 6371000;
+
+// ---- live state ----------------------------------------------------------
+let snap = null;               // latest real snapshot from the swarm
+let linked = false;
+let prevPos = null, prevT = 0; // for deriving real speed from position deltas
+let speedMps = 0;
+let shownDist = null;          // eased distance for a smooth countdown
+let dashPhase = 0;
+let ripples = [];              // expanding rings when a V2V packet is received
+let lastPktKey = "";
+
+// ---- geometry (mirrors spatial.py) ---------------------------------------
+const rad = d => d*Math.PI/180;
+function haversine(a,b,c,d){
+  const p1=rad(a),p2=rad(c),dp=rad(c-a),dl=rad(d-b);
+  const x=Math.sin(dp/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2;
+  return 2*EARTH*Math.asin(Math.sqrt(x));
+}
+function bearing(a,b,c,d){
+  const p1=rad(a),p2=rad(c),dl=rad(d-b);
+  const y=Math.sin(dl)*Math.cos(p2);
+  const x=Math.cos(p1)*Math.sin(p2)-Math.sin(p1)*Math.cos(p2)*Math.cos(dl);
+  return (Math.atan2(y,x)*180/Math.PI+360)%360;
+}
+const angleDiff=(a,b)=>Math.abs(((a-b+180)%360+360)%360-180);
+
+// Pick the hazard that matters for the driver right now, faithfully:
+//  - a CONFIRMED hazard ahead surfaces as the node's own `warning`;
+//  - otherwise the nearest PENDING hazard ahead of us.
+function hazardAhead(s){
+  if(!s) return null;
+  const pos=s.position||{}, hz=s.hazards||[];
+  if(s.warning){
+    const w=s.warning, m=hz.find(h=>h.grid_id===w.grid_id)||{};
+    return {state:"CONFIRMED", distance_m:w.distance_m, grid_id:w.grid_id,
+            hazard_type:w.hazard_type, reporters:m.reporter_count||s.threshold||3};
+  }
+  let best=null, bd=Infinity;
+  for(const h of hz){
+    if(h.state!=="PENDING") continue;
+    const dist=haversine(pos.lat,pos.lng,h.lat,h.lng);
+    if(dist>PENDING_RANGE_M) continue;
+    if(angleDiff(bearing(pos.lat,pos.lng,h.lat,h.lng),pos.heading)>90) continue;
+    if(dist<bd){bd=dist; best={state:"PENDING", distance_m:dist, grid_id:h.grid_id,
+            hazard_type:h.hazard_type, reporters:h.reporter_count||0};}
+  }
+  return best;
+}
+
+// ---- websocket: attach to the real vehicle feed --------------------------
+function connect(){
+  let ws;
+  try{ ws=new WebSocket(WS_URL); }catch(e){ return setTimeout(connect,1000); }
+  ws.onopen=()=>{ linked=true; };
+  ws.onclose=()=>{ linked=false; setTimeout(connect,1000); };
+  ws.onerror=()=>{ try{ws.close();}catch(e){} };
+  ws.onmessage=ev=>{
+    try{ snap=JSON.parse(ev.data); }catch(e){ return; }
+    // detect a freshly received packet -> radar ping
+    const pl=snap.packet_log||[];
+    const last=pl[pl.length-1];
+    if(last){
+      const key=last.ts+"|"+last.reporter_id+"|"+last.grid_id+"|"+last.dir;
+      if(key!==lastPktKey){ lastPktKey=key; if(last.dir==="RX") ripples.push({t:0}); }
+    }
+  };
+}
+connect();
+
+// ---- canvas road ---------------------------------------------------------
+const cv=document.getElementById("road"), ctx=cv.getContext("2d");
+function resize(){
+  const dpr=window.devicePixelRatio||1;
+  cv.width=cv.clientWidth*dpr; cv.height=cv.clientHeight*dpr;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+window.addEventListener("resize",resize); resize();
+
+function lerp(a,b,t){return a+(b-a)*t;}
+
+function drawRoad(haz, statusColor){
+  const w=cv.clientWidth, h=cv.clientHeight;
+  const hy=h*0.34;                 // horizon
+  const vpx=w*0.5;                 // vanishing point x
+  const baseHalf=w*0.46, topHalf=w*0.018;
+
+  // sky / ground gradient
+  let g=ctx.createLinearGradient(0,0,0,h);
+  g.addColorStop(0,"#05080f"); g.addColorStop(hy/h,"#0a1424");
+  g.addColorStop(hy/h+0.001,"#090d15"); g.addColorStop(1,"#04060b");
+  ctx.fillStyle=g; ctx.fillRect(0,0,w,h);
+
+  // horizon glow
+  const hg=ctx.createRadialGradient(vpx,hy,0,vpx,hy,w*0.5);
+  hg.addColorStop(0,"rgba(34,211,238,0.16)"); hg.addColorStop(1,"rgba(34,211,238,0)");
+  ctx.fillStyle=hg; ctx.fillRect(0,hy-120,w,240);
+
+  // road surface (trapezoid)
+  ctx.beginPath();
+  ctx.moveTo(vpx-topHalf,hy); ctx.lineTo(vpx+topHalf,hy);
+  ctx.lineTo(vpx+baseHalf,h); ctx.lineTo(vpx-baseHalf,h); ctx.closePath();
+  let rg=ctx.createLinearGradient(0,hy,0,h);
+  rg.addColorStop(0,"#0d1626"); rg.addColorStop(1,"#141d2e");
+  ctx.fillStyle=rg; ctx.fill();
+
+  // edge lines
+  ctx.lineWidth=2; ctx.strokeStyle="rgba(56,189,248,0.55)";
+  ctx.beginPath(); ctx.moveTo(vpx-topHalf,hy); ctx.lineTo(vpx-baseHalf,h); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(vpx+topHalf,hy); ctx.lineTo(vpx+baseHalf,h); ctx.stroke();
+
+  // dashed centre line with perspective + motion
+  const dashes=16;
+  for(let i=0;i<dashes;i++){
+    let f0=((i+dashPhase)%dashes)/dashes;      // 0=horizon .. 1=near
+    let f1=f0+0.045;
+    if(f1>1) continue;
+    const y0=lerp(hy,h,f0*f0), y1=lerp(hy,h,f1*f1);
+    const wd0=lerp(1.2,10,f0), wd1=lerp(1.2,10,f1);
+    ctx.beginPath();
+    ctx.moveTo(vpx-wd0,y0); ctx.lineTo(vpx+wd0,y0);
+    ctx.lineTo(vpx+wd1,y1); ctx.lineTo(vpx-wd1,y1); ctx.closePath();
+    ctx.fillStyle="rgba(226,240,255,"+(0.15+0.5*f0)+")"; ctx.fill();
+  }
+
+  // received-packet ripples near the horizon (V2V made visible)
+  for(const r of ripples){
+    const rr=r.t*w*0.5, al=1-r.t;
+    ctx.beginPath(); ctx.arc(vpx,hy,rr,0,7); ctx.lineWidth=2;
+    ctx.strokeStyle="rgba(34,211,238,"+(0.5*al)+")"; ctx.stroke();
+  }
+
+  // the hazard on the road
+  if(haz && shownDist!=null){
+    const RANGE=Math.max(PENDING_RANGE_M, 60);
+    const f=1-Math.min(shownDist,RANGE)/RANGE;   // 0 far .. 1 near
+    const y=lerp(hy+8,h-70,f*f);
+    const wd=lerp(topHalf,baseHalf,Math.min(y/h+0.15,1));
+    const rw=Math.max(18,wd*0.5), rh=rw*0.42;
+    const conf=haz.state==="CONFIRMED";
+    // pothole ellipse
+    ctx.beginPath(); ctx.ellipse(vpx,y,rw,rh,0,0,7);
+    ctx.fillStyle=conf?"rgba(255,66,66,0.30)":"rgba(245,179,1,0.22)"; ctx.fill();
+    ctx.lineWidth=3; ctx.strokeStyle=statusColor; ctx.stroke();
+    // bounding box
+    const bx=rw*1.5, by=rh*2.4;
+    ctx.lineWidth=conf?3:2;
+    ctx.setLineDash(conf?[]:[8,7]);
+    ctx.strokeStyle=statusColor;
+    ctx.strokeRect(vpx-bx,y-by,bx*2,by*1.7);
+    ctx.setLineDash([]);
+    if(conf){
+      ctx.shadowColor="rgba(255,66,66,0.8)"; ctx.shadowBlur=24;
+      ctx.strokeRect(vpx-bx,y-by,bx*2,by*1.7); ctx.shadowBlur=0;
+    }
+    // floating label
+    ctx.fillStyle=statusColor; ctx.font="700 13px system-ui,sans-serif";
+    ctx.textAlign="center";
+    ctx.fillText((conf?"⚠ ":"")+haz.hazard_type+"  "+Math.round(shownDist)+" m",vpx,y-by-8);
+  }
+}
+
+// ---- DOM helpers ---------------------------------------------------------
+const $=id=>document.getElementById(id);
+function setPill(cls,text){ const p=$("pill"); p.className="pill "+cls; $("pillText").textContent=text; }
+function esc(s){return (""+s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));}
+
+function renderEngine(s,haz){
+  const th=(s&&s.threshold)||3;
+  $("engId").textContent=s?s.vehicle_id:"—";
+  // consensus meter
+  const rc=haz?Math.min(haz.reporters||0,th):0;
+  const conf=haz&&haz.state==="CONFIRMED";
+  let m="";
+  for(let i=0;i<th;i++) m+="<div class='seg "+(i<rc?(conf?"full":"on"):"")+"'></div>";
+  $("meter").innerHTML=m;
+  const ml=$("meterLabel");
+  if(!haz){ ml.className="meter-label idle"; ml.textContent="Awaiting reports"; $("conState").textContent="idle"; }
+  else if(conf){ ml.className="meter-label conf"; ml.textContent="CONFIRMED "+rc+"/"+th; $("conState").textContent="locked"; }
+  else { ml.className="meter-label pend"; ml.textContent="PENDING "+rc+"/"+th; $("conState").textContent="building"; }
+  // hazard map
+  const hz=(s&&s.hazards)||[];
+  $("hzCount").textContent=hz.length;
+  $("hzMap").innerHTML = hz.length
+    ? hz.slice().sort((a,b)=>a.grid_id.localeCompare(b.grid_id)).map(h=>
+        "<div class='hzrow'><span class='g'>"+esc(h.grid_id)+"</span>"+
+        "<span class='st "+h.state+"'>"+h.state+" "+(h.reporter_count||0)+"/"+th+"</span></div>").join("")
+    : "<div class='empty'>No hazards — road clear</div>";
+  // packet feed (newest first)
+  const pl=((s&&s.packet_log)||[]).slice(-14).reverse();
+  $("feed").innerHTML = pl.length
+    ? pl.map(e=>{
+        const d=(e.dir||"").toLowerCase();
+        return "<div class='pkt "+d+"'><span class='dir'>"+esc(e.dir||"")+"</span>"+
+          "<span class='who'>"+esc(e.reporter_id||"")+"</span> "+
+          "<span class='arr'>→</span> <span class='hz'>"+esc(e.hazard_type||"")+"</span> "+
+          "<span class='gid'>@ "+esc(e.grid_id||"")+"</span></div>";
+      }).join("")
+    : "<div class='empty'>No traffic on the channel…</div>";
+}
+
+// ---- main loop -----------------------------------------------------------
+let lastFrame=performance.now();
+function frame(now){
+  const dt=Math.min((now-lastFrame)/1000,0.1); lastFrame=now;
+  const s=snap;
+
+  // link indicator
+  const lk=$("link");
+  lk.className="link"+(linked&&s?" live":"");
+  $("linkText").textContent=linked&&s?"Link: live":"Link: waiting";
+  $("vehId").textContent=s?s.vehicle_id:"CONNECTING…";
+
+  // derive real speed from consecutive positions
+  if(s&&s.position){
+    const p=s.position;
+    if(prevPos && (s.now_ms>prevT)){
+      const d=haversine(prevPos.lat,prevPos.lng,p.lat,p.lng);
+      const dts=(s.now_ms-prevT)/1000;
+      if(dts>0){ const inst=d/dts; speedMps=lerp(speedMps,inst,0.25); }
+    }
+    prevPos={lat:p.lat,lng:p.lng}; prevT=s.now_ms;
+  }
+
+  const haz=hazardAhead(s);
+
+  // smooth the hero distance countdown
+  if(haz){ shownDist = shownDist==null?haz.distance_m:lerp(shownDist,haz.distance_m,0.18); }
+  else shownDist=null;
+
+  // status -> colors + text
+  let cls="scan", col="#22c55e", pillTxt="Scanning environment";
+  if(haz&&haz.state==="CONFIRMED"){ cls="conf"; col="#ff4242"; pillTxt="Hazard confirmed"; }
+  else if(haz){ cls="pend"; col="#f5b301"; pillTxt="V2V anomaly · pending"; }
+  setPill(cls,pillTxt);
+
+  // hero readout
+  const hero=$("hero"); hero.className="hero "+cls;
+  if(haz){
+    $("heroLabel").textContent = haz.state==="CONFIRMED"?"Hazard ahead":"Anomaly ahead";
+    $("heroNum").textContent = Math.round(shownDist);
+    $("heroUnit").textContent = "m";
+    $("heroSub").textContent = haz.state==="CONFIRMED"?"Slow down":"Validating…";
+  }else{
+    $("heroLabel").textContent="Road ahead";
+    $("heroNum").textContent="CLEAR"; $("heroUnit").textContent="";
+    $("heroSub").textContent="Monitoring V2V";
+  }
+
+  // telemetry strip
+  $("spd").textContent = Math.round(speedMps*3.6);
+  $("hdg").textContent = s&&s.position?Math.round(s.position.heading):0;
+  $("grid").textContent = s&&s.position?gridId(s.position.lat,s.position.lng):"—";
+
+  // animate road
+  dashPhase=(dashPhase + dt*(2+speedMps*0.35))%16;
+  ripples.forEach(r=>r.t+=dt*1.4); ripples=ripples.filter(r=>r.t<1);
+  drawRoad(haz,col);
+
+  renderEngine(s,haz);
+  requestAnimationFrame(frame);
+}
+// grid cell key, matching protocol GRID_DECIMALS=4 (~11 m cells)
+function gridId(lat,lng){ return lat.toFixed(4)+"_"+lng.toFixed(4); }
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

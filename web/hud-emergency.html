@@ -1,0 +1,868 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ForeSight V2V — Emergency Routing Demo</title>
+<style>
+  :root{
+    --bg:#05070d; --bg2:#0a0f1a; --panel:#0b1220; --line:#16233b;
+    --cyan:#22d3ee; --blue:#38bdf8; --amber:#f5b301; --red:#ff4242;
+    --green:#22c55e; --text:#dbe6f5; --muted:#5c6b85;
+  }
+  *{box-sizing:border-box; margin:0; padding:0}
+  html,body{height:100%; overflow:hidden}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .stage{display:flex; height:100vh; width:100vw}
+
+  /* ---- Left canvas ---- */
+  .hud{position:relative; flex:0 0 65%; overflow:hidden; background:#04060b}
+  #road{display:block; width:100%; height:100%}
+  .hud-overlay{
+    position:absolute; inset:0; pointer-events:none;
+    display:flex; flex-direction:column; justify-content:space-between;
+  }
+  .topbar{
+    display:flex; justify-content:space-between; align-items:flex-start;
+    padding:18px 22px;
+  }
+  .badge-emg{
+    display:inline-flex; align-items:center; gap:8px;
+    padding:8px 16px; border-radius:8px;
+    border:1px solid rgba(34,211,238,.55);
+    background:rgba(5,7,13,.75); backdrop-filter:blur(4px);
+    font-size:12px; font-weight:700; letter-spacing:.14em;
+    text-transform:uppercase; color:var(--cyan);
+    font-family:ui-monospace,Consolas,monospace;
+  }
+  .phase-tag{
+    font-family:ui-monospace,Consolas,monospace;
+    font-size:11px; letter-spacing:.2em; color:var(--muted);
+    padding:8px 14px; border-radius:6px;
+    background:rgba(5,7,13,.65); border:1px solid var(--line);
+    text-transform:uppercase; align-self:flex-start;
+  }
+
+  /* ---- Right panel ---- */
+  .engine{
+    flex:1; min-width:0;
+    background:linear-gradient(180deg,var(--bg2),var(--bg));
+    border-left:1px solid var(--line);
+    display:flex; flex-direction:column;
+    font-family:ui-monospace,SFMono-Regular,Consolas,Menlo,monospace;
+    overflow:hidden;
+  }
+  .eng-header{
+    padding:16px 16px 10px;
+    border-bottom:1px solid var(--line);
+    flex-shrink:0;
+  }
+  .eng-header h2{
+    font-size:11px; letter-spacing:.26em; text-transform:uppercase;
+    color:var(--cyan); margin-bottom:3px;
+  }
+  .eng-header .sub{
+    font-size:10px; letter-spacing:.16em; color:var(--muted);
+    text-transform:uppercase;
+  }
+
+  /* Alert hero card */
+  .alert-card{
+    margin:12px 12px 0;
+    padding:12px 14px;
+    border-radius:10px;
+    border:1px solid var(--line);
+    background:rgba(11,18,32,.8);
+    transition:border-color .4s, background .4s;
+    flex-shrink:0;
+  }
+  .alert-card.green{
+    border-color:rgba(34,197,94,.45);
+    background:rgba(34,197,94,.07);
+  }
+  .alert-card.amber{
+    border-color:rgba(245,179,1,.5);
+    background:rgba(245,179,1,.08);
+    animation:pulse-amber 1.4s ease-in-out infinite;
+  }
+  .alert-card.cyan{
+    border-color:rgba(34,211,238,.5);
+    background:rgba(34,211,238,.07);
+    animation:pulse-cyan 1.2s ease-in-out infinite;
+  }
+  .alert-card.red{
+    border-color:rgba(255,66,66,.65);
+    background:rgba(255,66,66,.09);
+    animation:pulse-red 0.85s ease-in-out infinite;
+  }
+  @keyframes pulse-amber{
+    0%,100%{box-shadow:0 0 0 0 rgba(245,179,1,0)}
+    50%{box-shadow:0 0 16px 4px rgba(245,179,1,.22)}
+  }
+  @keyframes pulse-cyan{
+    0%,100%{box-shadow:0 0 0 0 rgba(34,211,238,0)}
+    50%{box-shadow:0 0 16px 4px rgba(34,211,238,.22)}
+  }
+  @keyframes pulse-red{
+    0%,100%{box-shadow:0 0 0 0 rgba(255,66,66,0)}
+    50%{box-shadow:0 0 20px 6px rgba(255,66,66,.28)}
+  }
+  .alert-card .ac-icon{font-size:18px; margin-bottom:4px; display:block}
+  .alert-card .ac-title{
+    font-size:10px; font-weight:700; letter-spacing:.16em;
+    text-transform:uppercase; margin-bottom:3px;
+  }
+  .alert-card.green .ac-title{color:var(--green)}
+  .alert-card.amber .ac-title{color:var(--amber)}
+  .alert-card.cyan .ac-title{color:var(--cyan)}
+  .alert-card.red .ac-title{color:var(--red)}
+  .alert-card .ac-body{font-size:10px; color:var(--muted); letter-spacing:.05em; line-height:1.5}
+
+  /* Scrollable body */
+  .eng-body{
+    flex:1; overflow-y:auto; overflow-x:hidden;
+    scrollbar-width:thin; scrollbar-color:var(--line) transparent;
+  }
+
+  /* Sections */
+  .esec{
+    padding:10px 12px 12px;
+    border-bottom:1px solid var(--line);
+  }
+  .esec-title{
+    font-size:10px; letter-spacing:.2em; color:var(--muted);
+    text-transform:uppercase; margin-bottom:7px;
+    display:flex; justify-content:space-between; align-items:center;
+  }
+  .badge-live{
+    font-size:9px; padding:2px 6px; border-radius:4px;
+    background:rgba(34,211,238,.12); color:var(--cyan);
+    border:1px solid rgba(34,211,238,.3); letter-spacing:.1em;
+  }
+
+  /* V2V packet syntax */
+  .pkt-block{
+    background:rgba(5,7,13,.7); border:1px solid var(--line);
+    border-radius:6px; padding:9px 11px;
+    font-size:10.5px; line-height:1.7;
+    white-space:pre; overflow-x:auto;
+    opacity:0; transition:opacity .5s;
+    scrollbar-width:thin; scrollbar-color:var(--line) transparent;
+  }
+  .pkt-block.visible{opacity:1}
+  .k{color:var(--cyan)} .s{color:var(--green)}
+  .n{color:#fb923c} .c{color:var(--muted)} .ok{color:var(--green)}
+
+  /* Vehicle info rows */
+  .stat-row{
+    display:flex; justify-content:space-between; align-items:center;
+    font-size:11px; padding:5px 0;
+    border-bottom:1px dotted rgba(92,107,133,.2);
+  }
+  .stat-row:last-child{border-bottom:none}
+  .stat-row .sk{color:var(--muted); letter-spacing:.08em}
+  .stat-row .sv{font-weight:700; letter-spacing:.04em}
+  .sv.red{color:var(--red)} .sv.amber{color:var(--amber)}
+  .sv.green{color:var(--green)} .sv.cyan{color:var(--cyan)}
+  .sv.muted{color:var(--muted)}
+
+  /* Lane status grid */
+  .lane-grid{
+    display:grid; grid-template-columns:1fr 1fr; gap:5px;
+  }
+  .lane-cell{
+    padding:6px 8px; border-radius:6px;
+    border:1px solid var(--line); font-size:10px;
+    line-height:1.45; background:rgba(5,7,13,.5);
+    transition:border-color .4s, background .4s;
+  }
+  .lane-cell .ln{color:var(--muted); letter-spacing:.1em; font-size:9px}
+  .lane-cell .ls{font-weight:700; font-size:10px}
+  .lane-cell.occupied{border-color:rgba(245,179,1,.3)}
+  .lane-cell.occupied .ls{color:var(--amber)}
+  .lane-cell.clear{border-color:rgba(34,197,94,.3)}
+  .lane-cell.clear .ls{color:var(--green)}
+  .lane-cell.ego{border-color:rgba(34,211,238,.45); background:rgba(34,211,238,.05)}
+  .lane-cell.ego .ls{color:var(--cyan)}
+  .lane-cell.amb{border-color:rgba(255,66,66,.4); background:rgba(255,66,66,.05)}
+  .lane-cell.amb .ls{color:var(--red)}
+
+  /* Footer */
+  .efoot{
+    padding:10px 14px; font-size:9px; letter-spacing:.16em;
+    color:var(--muted); text-transform:uppercase;
+    border-top:1px solid var(--line); flex-shrink:0;
+  }
+
+  /* Fade overlay */
+  #fade{
+    position:fixed; inset:0; background:#000;
+    opacity:0; pointer-events:none;
+    transition:opacity .8s;
+    z-index:999;
+  }
+  #fade.black{opacity:1}
+</style>
+</head>
+<body>
+
+<div id="fade"></div>
+
+<div class="stage">
+  <!-- Canvas HUD -->
+  <div class="hud">
+    <canvas id="road"></canvas>
+    <div class="hud-overlay">
+      <div class="topbar">
+        <div class="badge-emg">🚑 Emergency Routing · Lane Clearance</div>
+        <div class="phase-tag" id="phaseTag">NORMAL</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right panel -->
+  <div class="engine">
+    <div class="eng-header">
+      <h2>Emergency Routing &amp; Lane Clearance</h2>
+      <div class="sub">Feature · Ambulance V2V · HMAC-SHA256</div>
+    </div>
+
+    <div id="alertCard" class="alert-card amber">
+      <span class="ac-icon" id="acIcon">⚡</span>
+      <div class="ac-title" id="acTitle">AMBULANCE DETECTED — AMB_05 approaching in your lane</div>
+      <div class="ac-body" id="acBody">Monitoring lane 1 · EGO vehicle · V2V active</div>
+    </div>
+
+    <div class="eng-body">
+
+      <!-- V2V Packet section -->
+      <div class="esec" id="pktSec" style="display:none">
+        <div class="esec-title">
+          <span>V2V Packet · AMB_05 → EGO_CAR</span>
+          <span class="badge-live">LIVE</span>
+        </div>
+        <div class="pkt-block" id="pktBlock">{
+  <span class="k">"device_id"</span>: <span class="s">"AMB_05"</span>,
+  <span class="k">"system_alert_level"</span>: <span class="n">2</span>,
+  <span class="k">"emergency_status"</span>: {
+    <span class="k">"is_ambulance"</span>: <span class="n">true</span>
+  },
+  <span class="k">"telemetry"</span>: {
+    <span class="k">"speed_kmh"</span>: <span class="n">140.0</span>,
+    <span class="k">"heading_deg"</span>: <span class="n">0.0</span>
+  },
+  <span class="k">"auth_hash"</span>: <span class="s">"f4a8...9d21"</span> <span class="ok">✓</span>
+}</div>
+      </div>
+
+      <!-- Vehicle info section -->
+      <div class="esec" id="vehSec" style="display:none">
+        <div class="esec-title"><span>Ambulance Telemetry</span></div>
+        <div class="stat-row">
+          <span class="sk">Ambulance ID</span>
+          <span class="sv cyan">AMB_05</span>
+        </div>
+        <div class="stat-row">
+          <span class="sk">Speed</span>
+          <span class="sv red" id="ambSpeed">140 km/h</span>
+        </div>
+        <div class="stat-row">
+          <span class="sk">Distance</span>
+          <span class="sv amber" id="ambDist">180 m</span>
+        </div>
+        <div class="stat-row">
+          <span class="sk">ETA</span>
+          <span class="sv red" id="ambEta">4.6 s</span>
+        </div>
+        <div class="stat-row">
+          <span class="sk">Lane</span>
+          <span class="sv red">1 (same as EGO)</span>
+        </div>
+      </div>
+
+      <!-- Lane status section -->
+      <div class="esec">
+        <div class="esec-title"><span>Lane Status</span></div>
+        <div class="lane-grid">
+          <div class="lane-cell occupied">
+            <div class="ln">LANE 0</div>
+            <div class="ls" id="lane0">OCCUPIED (CAR_A)</div>
+          </div>
+          <div class="lane-cell" id="lane1cell">
+            <div class="ln">LANE 1</div>
+            <div class="ls" id="lane1">EGO + AMB</div>
+          </div>
+          <div class="lane-cell clear">
+            <div class="ln">LANE 2</div>
+            <div class="ls" id="lane2">CLEAR</div>
+          </div>
+          <div class="lane-cell occupied">
+            <div class="ln">LANE 3</div>
+            <div class="ls" id="lane3">OCCUPIED (CAR_B)</div>
+          </div>
+        </div>
+      </div>
+
+      <div style="height:6px"></div>
+    </div>
+
+    <div class="efoot">0 servers · 0 cloud · P2P V2V only</div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+// ---- Canvas setup ----------------------------------------------------------
+const cv  = document.getElementById("road");
+const ctx = cv.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+
+function resize() {
+  DPR = window.devicePixelRatio || 1;
+  W   = cv.clientWidth;
+  H   = cv.clientHeight;
+  cv.width  = W * DPR;
+  cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener("resize", resize);
+resize();
+
+// ---- Road geometry ---------------------------------------------------------
+// Top-down view. 4 lanes, centered horizontally.
+const LANE_W = 75;
+const ROAD_W = LANE_W * 4;
+
+function roadLeft()  { return (W - ROAD_W) / 2; }
+function laneCenter(lane) { return roadLeft() + LANE_W * lane + LANE_W / 2; }
+
+// ---- Phase timing ----------------------------------------------------------
+const TOTAL_MS = 22000;
+const PHASES = [
+  { name:"NORMAL",      start:0,     end:4000  },
+  { name:"APPROACHING", start:4000,  end:8000  },
+  { name:"BROADCAST",   start:8000,  end:10000 },
+  { name:"ALERT",       start:10000, end:13000 },
+  { name:"PASSING",     start:13000, end:18000 },
+  { name:"CLEAR",       start:18000, end:20000 },
+  { name:"RESET",       start:20000, end:22000 },
+];
+
+function getPhaseName(t) {
+  for (const p of PHASES) if (t >= p.start && t < p.end) return p.name;
+  return "RESET";
+}
+function phaseT(name, t) { // 0..1 within the phase
+  const p = PHASES.find(x => x.name === name);
+  if (!p) return 0;
+  return Math.max(0, Math.min(1, (t - p.start) / (p.end - p.start)));
+}
+
+// ---- Animation state -------------------------------------------------------
+let startTime = null;
+
+// Road scroll
+let dashOffset = 0;
+const DASH_LEN   = 34;
+const DASH_GAP   = 26;
+const DASH_CYCLE = DASH_LEN + DASH_GAP;
+
+// EGO car: lane 1 in NORMAL/APPROACHING/BROADCAST
+// Smoothly transitions to lane 2 during ALERT phase
+// Returns to lane 1 during CLEAR phase
+let egoLaneX     = null; // actual drawn x (interpolated)
+let egoTargetX   = null;
+const EGO_Y_FRAC = 0.62; // vertical position as fraction of H
+
+// Ambulance Y: starts below screen (>H), enters during APPROACHING
+let ambY = null;
+
+// V2V broadcast dots
+const V2V_DOTS = 4;
+let broadcastParticles = []; // {progress, targetX, targetY}
+
+// EGO pulse ring (when packet received)
+let egoPulse = 0; // 0..1
+
+// Siren flash timer
+let sirenFlip = 0; // oscillates for blue/red alternation
+
+// ---- Utility ---------------------------------------------------------------
+function lerp(a, b, t) { return a + (b - a) * t; }
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function easeInOut(t) { return t < 0.5 ? 2*t*t : -1+(4-2*t)*t; }
+function easeOut(t) { return 1 - (1-t)*(1-t); }
+
+function roundRect(cx2, cy2, w2, h2, r) {
+  ctx.beginPath();
+  ctx.moveTo(cx2 - w2/2 + r, cy2 - h2/2);
+  ctx.lineTo(cx2 + w2/2 - r, cy2 - h2/2);
+  ctx.quadraticCurveTo(cx2 + w2/2, cy2 - h2/2, cx2 + w2/2, cy2 - h2/2 + r);
+  ctx.lineTo(cx2 + w2/2, cy2 + h2/2 - r);
+  ctx.quadraticCurveTo(cx2 + w2/2, cy2 + h2/2, cx2 + w2/2 - r, cy2 + h2/2);
+  ctx.lineTo(cx2 - w2/2 + r, cy2 + h2/2);
+  ctx.quadraticCurveTo(cx2 - w2/2, cy2 + h2/2, cx2 - w2/2, cy2 + h2/2 - r);
+  ctx.lineTo(cx2 - w2/2, cy2 - h2/2 + r);
+  ctx.quadraticCurveTo(cx2 - w2/2, cy2 - h2/2, cx2 - w2/2 + r, cy2 - h2/2);
+  ctx.closePath();
+}
+
+// ---- Road drawing ----------------------------------------------------------
+function drawRoad(dt) {
+  const RL = roadLeft();
+  const RR = RL + ROAD_W;
+
+  // Background
+  ctx.fillStyle = "#05070d";
+  ctx.fillRect(0, 0, W, H);
+
+  // Off-road sides (subtle different shade)
+  ctx.fillStyle = "#070a12";
+  ctx.fillRect(0, 0, RL - 2, H);
+  ctx.fillRect(RR + 2, 0, W - RR - 2, H);
+
+  // Road surface
+  ctx.fillStyle = "#0d1422";
+  ctx.fillRect(RL, 0, ROAD_W, H);
+
+  // Edge lines (cyan tint)
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = "rgba(34,211,238,0.55)";
+  ctx.beginPath(); ctx.moveTo(RL, 0); ctx.lineTo(RL, H); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(RR, 0); ctx.lineTo(RR, H); ctx.stroke();
+
+  // Dashed lane dividers (3 internal dividers for 4 lanes)
+  for (let lane = 1; lane <= 3; lane++) {
+    const x = RL + LANE_W * lane;
+    ctx.strokeStyle = "rgba(200,220,255,0.18)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([DASH_LEN, DASH_GAP]);
+    ctx.lineDashOffset = -dashOffset;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  dashOffset = (dashOffset + dt * 180) % DASH_CYCLE; // scroll speed
+}
+
+// ---- Car drawing -----------------------------------------------------------
+function drawCar(x, y, color, label, glow, alpha) {
+  const CW = 38, CH = 60, CR = 8;
+  ctx.globalAlpha = alpha ?? 1;
+  if (glow) {
+    ctx.shadowColor = glow;
+    ctx.shadowBlur  = 22;
+  }
+  roundRect(x, y, CW, CH, CR);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.strokeStyle = glow || "rgba(255,255,255,0.18)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Front arrow (top)
+  ctx.beginPath();
+  ctx.moveTo(x, y - CH/2 - 8);
+  ctx.lineTo(x - 7, y - CH/2 - 1);
+  ctx.lineTo(x + 7, y - CH/2 - 1);
+  ctx.closePath();
+  ctx.fillStyle = glow || "rgba(255,255,255,0.4)";
+  ctx.fill();
+
+  // Windshield rectangle highlight
+  ctx.fillStyle = "rgba(160,220,255,0.12)";
+  roundRect(x, y - CH/2 + 12, CW - 10, 14, 3);
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+  ctx.globalAlpha = 1;
+
+  // Label above
+  ctx.fillStyle = "rgba(219,230,245,0.85)";
+  ctx.font      = "bold 10px ui-monospace,Consolas,monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(label, x, y - CH/2 - 14);
+}
+
+// ---- Ambulance drawing -----------------------------------------------------
+function drawAmb(x, y, sirenFlip, alpha) {
+  const CW = 40, CH = 64, CR = 9;
+  ctx.globalAlpha = alpha ?? 1;
+
+  // Body: bright white with cyan hint
+  ctx.shadowColor = "rgba(34,211,238,0.7)";
+  ctx.shadowBlur  = 28;
+  roundRect(x, y, CW, CH, CR);
+  const bodyGrad = ctx.createLinearGradient(x-CW/2, y-CH/2, x+CW/2, y+CH/2);
+  bodyGrad.addColorStop(0, "#e0f4ff");
+  bodyGrad.addColorStop(1, "#b0e4f0");
+  ctx.fillStyle = bodyGrad;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(34,211,238,0.8)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // Red cross on body
+  ctx.fillStyle = "rgba(220,40,40,0.85)";
+  ctx.fillRect(x - 2, y - 14, 4, 14);
+  ctx.fillRect(x - 7, y - 10, 14, 4);
+
+  // Front arrow
+  ctx.beginPath();
+  ctx.moveTo(x, y - CH/2 - 9);
+  ctx.lineTo(x - 8, y - CH/2 - 1);
+  ctx.lineTo(x + 8, y - CH/2 - 1);
+  ctx.closePath();
+  ctx.fillStyle = "rgba(34,211,238,0.85)";
+  ctx.fill();
+
+  // Siren lights at front corners — blue left, red right, alternating
+  const sf = sirenFlip; // 0..1 oscillation
+  const leftColor  = sf > 0.5 ? "rgba(60,120,255,0.95)" : "rgba(60,120,255,0.25)";
+  const rightColor = sf > 0.5 ? "rgba(255,50,50,0.25)"  : "rgba(255,50,50,0.95)";
+  const ly = y - CH/2 + 6;
+
+  // Left siren
+  ctx.shadowColor = sf > 0.5 ? "rgba(60,120,255,0.9)" : "rgba(60,120,255,0)";
+  ctx.shadowBlur  = sf > 0.5 ? 20 : 0;
+  ctx.beginPath();
+  ctx.arc(x - CW/2 + 7, ly, 5, 0, Math.PI*2);
+  ctx.fillStyle = leftColor;
+  ctx.fill();
+
+  // Right siren
+  ctx.shadowColor = sf < 0.5 ? "rgba(255,50,50,0.9)" : "rgba(255,50,50,0)";
+  ctx.shadowBlur  = sf < 0.5 ? 20 : 0;
+  ctx.beginPath();
+  ctx.arc(x + CW/2 - 7, ly, 5, 0, Math.PI*2);
+  ctx.fillStyle = rightColor;
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+  ctx.globalAlpha = 1;
+
+  // Label
+  ctx.fillStyle = "rgba(34,211,238,0.95)";
+  ctx.font      = "bold 10px ui-monospace,Consolas,monospace";
+  ctx.textAlign = "center";
+  ctx.fillText("AMB_05", x, y - CH/2 - 15);
+}
+
+// ---- V2V broadcast particles -----------------------------------------------
+function spawnBroadcast(fromX, fromY, targets) {
+  broadcastParticles = targets.map(([tx, ty]) => ({
+    x0: fromX, y0: fromY,
+    x1: tx,    y1: ty,
+    t: 0
+  }));
+}
+
+function drawBroadcast(dt) {
+  if (!broadcastParticles.length) return;
+  broadcastParticles.forEach(p => {
+    p.t = Math.min(1, p.t + dt * 0.65);
+    const px = lerp(p.x0, p.x1, easeOut(p.t));
+    const py = lerp(p.y0, p.y1, easeOut(p.t));
+    const al = 1 - p.t * 0.6;
+    ctx.globalAlpha = al;
+    ctx.beginPath();
+    ctx.arc(px, py, 5, 0, Math.PI*2);
+    ctx.fillStyle = "var(--cyan)";
+    ctx.shadowColor = "rgba(34,211,238,0.9)";
+    ctx.shadowBlur  = 12;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+  });
+  if (broadcastParticles.every(p => p.t >= 1)) broadcastParticles = [];
+}
+
+// ---- EGO pulse ring --------------------------------------------------------
+function drawEgoPulse(ex, ey) {
+  if (egoPulse <= 0) return;
+  const r   = (1 - egoPulse) * 70 + 30;
+  const al  = egoPulse * 0.8;
+  ctx.globalAlpha = al;
+  ctx.beginPath();
+  ctx.arc(ex, ey, r, 0, Math.PI*2);
+  ctx.strokeStyle = "rgba(34,211,238,0.9)";
+  ctx.lineWidth   = 2.5;
+  ctx.shadowColor = "rgba(34,211,238,0.8)";
+  ctx.shadowBlur  = 18;
+  ctx.stroke();
+  ctx.shadowBlur  = 0;
+  ctx.globalAlpha = 1;
+  egoPulse = Math.max(0, egoPulse - 0.018);
+}
+
+// ---- DOM helpers -----------------------------------------------------------
+function setAlertCard(cls, icon, title, body) {
+  const card = document.getElementById("alertCard");
+  card.className = "alert-card " + cls;
+  document.getElementById("acIcon").textContent  = icon;
+  document.getElementById("acTitle").textContent = title;
+  document.getElementById("acBody").textContent  = body;
+}
+function show(id) { document.getElementById(id).style.display = ""; }
+function hide(id) { document.getElementById(id).style.display = "none"; }
+function text(id, v) { document.getElementById(id).textContent = v; }
+
+function updateLaneGrid(egoLane, ambPresent) {
+  // Lane 0: always CAR_A occupied
+  // Lane 1: changes based on phase
+  // Lane 2: always CLEAR (unless EGO is there)
+  // Lane 3: always CAR_B occupied
+  const c1 = document.getElementById("lane1cell");
+  const l1  = document.getElementById("lane1");
+  const l2  = document.getElementById("lane2");
+
+  if (egoLane === 1) {
+    c1.className = "lane-cell " + (ambPresent ? "amb" : "ego");
+    l1.textContent = ambPresent ? "EGO + AMB" : "EGO (CAR_EGO)";
+    document.querySelector("#lane1cell .ln").textContent = "LANE 1";
+  } else {
+    // EGO moved to lane 2
+    c1.className = "lane-cell " + (ambPresent ? "amb" : "clear");
+    l1.textContent = ambPresent ? "AMB_05 →" : "CLEAR";
+    l2.textContent = "EGO→ MOVING";
+  }
+
+  if (egoLane === 2) {
+    // Lane 2 shows EGO
+    const c2 = document.getElementById("lane2").parentElement;
+    c2.className = "lane-cell ego";
+    l2.textContent = "EGO_CAR";
+  } else if (egoLane === 1) {
+    const c2 = document.getElementById("lane2").parentElement;
+    c2.className = "lane-cell clear";
+    l2.textContent = "CLEAR";
+  }
+}
+
+// ---- Main loop -------------------------------------------------------------
+let lastT = null;
+let broadcastSpawned = false;
+let pulseFired       = false;
+
+function frame(now) {
+  if (!startTime) startTime = now;
+  const elapsed = (now - startTime) % TOTAL_MS;
+  const dt = lastT === null ? 0 : Math.min((now - lastT) / 1000, 0.1);
+  lastT = now;
+
+  const phase   = getPhaseName(elapsed);
+  const pT      = elapsed; // raw ms within total cycle
+
+  // Reset per-cycle flags at RESET boundary
+  if (phase === "RESET") {
+    broadcastSpawned = false;
+    pulseFired       = false;
+  }
+
+  // Siren oscillation
+  sirenFlip = (Math.sin(now / 120) + 1) / 2;
+
+  // --- EGO target X ---
+  const egoCenterLane1 = laneCenter(1);
+  const egoCenterLane2 = laneCenter(2);
+  let egoTargetLane = 1;
+
+  if (phase === "ALERT") {
+    const tAlert = phaseT("ALERT", pT);
+    egoTargetX = lerp(egoCenterLane1, egoCenterLane2, easeInOut(tAlert));
+  } else if (phase === "PASSING" || phase === "CLEAR") {
+    egoTargetX = egoCenterLane2;
+    egoTargetLane = 2;
+  } else {
+    egoTargetX = egoCenterLane1;
+  }
+
+  if (phase === "CLEAR") {
+    const tClear = phaseT("CLEAR", pT);
+    egoTargetX = lerp(egoCenterLane2, egoCenterLane1, easeInOut(tClear));
+    egoTargetLane = tClear > 0.6 ? 1 : 2;
+  }
+
+  if (egoLaneX === null) egoLaneX = egoTargetX ?? egoCenterLane1;
+  egoLaneX = lerp(egoLaneX, egoTargetX ?? egoCenterLane1, 0.06);
+
+  const egoX = egoLaneX;
+  const egoY = H * EGO_Y_FRAC;
+
+  // --- Ambulance Y ---
+  // APPROACHING: enters from y=H+80, moves up
+  // PASSING: accelerates further up and exits
+  let ambVisible = false;
+  let ambAlpha   = 1;
+
+  if (phase === "NORMAL") {
+    ambY = H + 100;
+    ambVisible = false;
+  } else if (phase === "APPROACHING") {
+    const tApp = phaseT("APPROACHING", pT);
+    ambY = lerp(H + 100, egoY + 180, easeOut(tApp));
+    ambVisible = true;
+  } else if (phase === "BROADCAST") {
+    const tBc = phaseT("BROADCAST", pT);
+    ambY = lerp(egoY + 180, egoY + 120, easeOut(tBc));
+    ambVisible = true;
+  } else if (phase === "ALERT") {
+    const tAl = phaseT("ALERT", pT);
+    ambY = lerp(egoY + 120, egoY + 60, easeOut(tAl));
+    ambVisible = true;
+  } else if (phase === "PASSING") {
+    const tPs = phaseT("PASSING", pT);
+    ambY = lerp(egoY + 60, -120, easeOut(Math.min(tPs * 1.4, 1)));
+    ambAlpha = tPs > 0.85 ? 1 - (tPs - 0.85) / 0.15 : 1;
+    ambVisible = true;
+  } else {
+    ambY = H + 100;
+    ambVisible = false;
+  }
+
+  const ambX = laneCenter(1); // always stays in lane 1
+
+  // --- V2V broadcast spawn ---
+  if (phase === "BROADCAST" && !broadcastSpawned && broadcastParticles.length === 0) {
+    broadcastSpawned = true;
+    const targets = [
+      [egoX, egoY],
+      [laneCenter(0), H * 0.3],
+      [laneCenter(3), H * 0.4],
+    ];
+    spawnBroadcast(ambX, ambY, targets);
+  }
+
+  // --- EGO pulse ring ---
+  if (phase === "ALERT" && !pulseFired) {
+    pulseFired = true;
+    egoPulse   = 1;
+  }
+  if (phase === "RESET") egoPulse = 0;
+
+  // --- Distance / ETA countdown ---
+  let distM = 180, etaS = 4.6;
+  if (phase === "APPROACHING") {
+    const t = phaseT("APPROACHING", pT);
+    distM = lerp(180, 80, t);
+    etaS  = lerp(4.6, 2.0, t);
+  } else if (phase === "BROADCAST") {
+    const t = phaseT("BROADCAST", pT);
+    distM = lerp(80, 40, t);
+    etaS  = lerp(2.0, 1.0, t);
+  } else if (phase === "ALERT") {
+    const t = phaseT("ALERT", pT);
+    distM = lerp(40, 10, t);
+    etaS  = lerp(1.0, 0.2, t);
+  } else if (phase === "PASSING" || phase === "CLEAR") {
+    distM = 0; etaS = 0;
+  }
+
+  // ======== DRAW ========
+
+  drawRoad(dt);
+
+  // Background traffic cars (CAR_A lane 0, CAR_B lane 3)
+  // They scroll past slowly
+  const bgY0 = ((now * 0.06) % (H + 140)) - 70;
+  const bgY3 = ((now * 0.06 + H * 0.55) % (H + 140)) - 70;
+  drawCar(laneCenter(0), bgY0, "#3a3f50", "CAR_A", "rgba(150,160,180,0.3)", 0.9);
+  drawCar(laneCenter(3), bgY3, "#3a3f50", "CAR_B", "rgba(150,160,180,0.3)", 0.9);
+
+  // EGO pulse ring (behind EGO)
+  drawEgoPulse(egoX, egoY);
+
+  // EGO car
+  const egoGlow = phase === "ALERT" ? "rgba(34,211,238,0.9)"
+                : phase === "BROADCAST" ? "rgba(34,211,238,0.6)"
+                : "rgba(56,189,248,0.45)";
+  drawCar(egoX, egoY, "#1a4a8a", "EGO_CAR", egoGlow);
+
+  // Ambulance
+  if (ambVisible && ambY < H + 80) {
+    drawAmb(ambX, ambY, sirenFlip, ambAlpha);
+  }
+
+  // V2V broadcast particles
+  drawBroadcast(dt);
+
+  // ======== RIGHT PANEL UPDATES ========
+  document.getElementById("phaseTag").textContent = phase;
+
+  // Alert card
+  if (phase === "NORMAL" || phase === "APPROACHING") {
+    setAlertCard("amber", "⚡",
+      "AMBULANCE DETECTED — AMB_05 approaching in your lane",
+      "Lane 1 · Closing at 140 km/h · V2V signal strong");
+  } else if (phase === "BROADCAST") {
+    setAlertCard("cyan", "📡",
+      "V2V BROADCAST RECEIVED — Emergency vehicle data packet",
+      "AMB_05 · HMAC-SHA256 verified · system_alert_level: 2");
+  } else if (phase === "ALERT") {
+    setAlertCard("red", "🚨",
+      "CLEAR LANE IMMEDIATELY — Ambulance in " + etaS.toFixed(1) + "s ETA",
+      "Moving to lane 2 · Priority override · P2P V2V");
+  } else if (phase === "PASSING") {
+    setAlertCard("amber", "🚑",
+      "AMBULANCE PASSING — Lane cleared successfully",
+      "AMB_05 in lane 1 · EGO holding lane 2");
+  } else if (phase === "CLEAR") {
+    setAlertCard("green", "✅",
+      "ALL CLEAR — Returning to lane",
+      "Lane cleared — Emergency passed · Resuming lane 1");
+  }
+
+  // V2V packet section visibility
+  if (phase === "BROADCAST" || phase === "ALERT" || phase === "PASSING" || phase === "CLEAR") {
+    show("pktSec");
+    document.getElementById("pktBlock").classList.add("visible");
+  } else {
+    hide("pktSec");
+  }
+
+  // Vehicle info section
+  if (phase !== "NORMAL" && phase !== "RESET") {
+    show("vehSec");
+    text("ambSpeed", "140 km/h");
+    if (phase === "PASSING" || phase === "CLEAR") {
+      text("ambDist", "0 m");
+      text("ambEta",  "—");
+    } else {
+      text("ambDist", Math.round(distM) + " m");
+      text("ambEta",  etaS.toFixed(1) + " s");
+    }
+  } else {
+    hide("vehSec");
+  }
+
+  // Lane status
+  const egoInLane1 = phase === "NORMAL" || phase === "APPROACHING" ||
+                     phase === "BROADCAST" || phase === "CLEAR" ||
+                     phase === "RESET";
+  const egoEffLane = egoInLane1 ? 1 : 2;
+  const ambInLane1 = ambVisible && (phase !== "RESET");
+  updateLaneGrid(egoEffLane, ambInLane1);
+
+  // Fade overlay for RESET
+  const fade = document.getElementById("fade");
+  if (phase === "RESET") {
+    const tR = phaseT("RESET", pT);
+    if (tR < 0.4)       fade.classList.add("black");
+    else if (tR > 0.75) fade.classList.remove("black");
+  } else {
+    fade.classList.remove("black");
+  }
+
+  requestAnimationFrame(frame);
+}
+
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

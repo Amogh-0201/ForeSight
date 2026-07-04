@@ -1,0 +1,9 @@
+{
+  "vehicles": [
+    { "id": "TRUCK_01", "type": "COMMERCIAL", "start_offset_s": 0,  "speed_kmh": 45, "dash_port": 8801 },
+    { "id": "CAR_02",   "type": "PASSENGER",  "start_offset_s": 11, "speed_kmh": 45, "dash_port": 8802 },
+    { "id": "CAR_03",   "type": "PASSENGER",  "start_offset_s": 22, "speed_kmh": 45, "dash_port": 8803 },
+    { "id": "CAR_04",   "type": "PASSENGER",  "start_offset_s": 34, "speed_kmh": 45, "dash_port": 8804 },
+    { "id": "AMB_05",   "type": "AMBULANCE",  "start_offset_s": 40, "speed_kmh": 80, "dash_port": 8805, "is_ambulance": true, "lane_offset_m": 3.5 }
+  ]
+}

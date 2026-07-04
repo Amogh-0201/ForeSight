@@ -1,0 +1,923 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ForeSight V2V — Trajectory Forecast &amp; FCW Demo</title>
+<style>
+  :root{
+    --bg:#05070d; --bg2:#0a0f1a; --panel:#0b1220; --line:#16233b;
+    --cyan:#22d3ee; --blue:#38bdf8; --amber:#f5b301; --red:#ff4242;
+    --green:#22c55e; --text:#dbe6f5; --muted:#5c6b85;
+  }
+  *{box-sizing:border-box; margin:0; padding:0}
+  html,body{height:100%; overflow:hidden}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .stage{display:flex; height:100vh; width:100vw}
+
+  /* ---- Left canvas area ---- */
+  .hud{position:relative; flex:0 0 65%; overflow:hidden; background:#04060b}
+  #road{display:block; width:100%; height:100%}
+
+  .hud-overlay{
+    position:absolute; inset:0; pointer-events:none;
+    display:flex; flex-direction:column; justify-content:space-between;
+  }
+  .topbar{
+    display:flex; justify-content:space-between; align-items:flex-start;
+    padding:18px 22px;
+  }
+  .badge-fcw{
+    display:inline-flex; align-items:center; gap:8px;
+    padding:8px 16px; border-radius:8px;
+    border:1px solid rgba(34,211,238,.55);
+    background:rgba(5,7,13,.75); backdrop-filter:blur(4px);
+    font-size:12px; font-weight:700; letter-spacing:.14em;
+    text-transform:uppercase; color:var(--cyan);
+    font-family:ui-monospace,Consolas,monospace;
+  }
+  .badge-fcw .dot{
+    width:8px; height:8px; border-radius:50%;
+    background:var(--cyan); box-shadow:0 0 8px var(--cyan);
+  }
+  .phase-tag{
+    font-family:ui-monospace,Consolas,monospace;
+    font-size:11px; letter-spacing:.2em; color:var(--muted);
+    padding:8px 14px; border-radius:6px;
+    background:rgba(5,7,13,.65); border:1px solid var(--line);
+    text-transform:uppercase; align-self:flex-start;
+  }
+
+  /* ---- Right panel ---- */
+  .engine{
+    flex:1; min-width:0;
+    background:linear-gradient(180deg,var(--bg2),var(--bg));
+    border-left:1px solid var(--line);
+    display:flex; flex-direction:column;
+    font-family:ui-monospace,SFMono-Regular,Consolas,Menlo,monospace;
+    overflow:hidden;
+  }
+  .eng-header{
+    padding:18px 18px 10px;
+    border-bottom:1px solid var(--line);
+  }
+  .eng-header h2{
+    font-size:11px; letter-spacing:.28em; text-transform:uppercase;
+    color:var(--cyan); margin-bottom:3px;
+  }
+  .eng-header .sub{
+    font-size:10px; letter-spacing:.18em; color:var(--muted);
+    text-transform:uppercase;
+  }
+
+  /* Alert hero card */
+  .alert-card{
+    margin:14px 14px 0;
+    padding:14px 16px;
+    border-radius:10px;
+    border:1px solid var(--line);
+    background:rgba(11,18,32,.8);
+    transition:border-color .4s, background .4s;
+  }
+  .alert-card.green{
+    border-color:rgba(34,197,94,.45);
+    background:rgba(34,197,94,.07);
+  }
+  .alert-card.amber{
+    border-color:rgba(245,179,1,.5);
+    background:rgba(245,179,1,.07);
+    animation:pulse-amber 1.4s ease-in-out infinite;
+  }
+  .alert-card.red{
+    border-color:rgba(255,66,66,.65);
+    background:rgba(255,66,66,.09);
+    animation:pulse-red 0.9s ease-in-out infinite;
+  }
+  @keyframes pulse-amber{
+    0%,100%{box-shadow:0 0 0 0 rgba(245,179,1,0)}
+    50%{box-shadow:0 0 16px 4px rgba(245,179,1,.22)}
+  }
+  @keyframes pulse-red{
+    0%,100%{box-shadow:0 0 0 0 rgba(255,66,66,0)}
+    50%{box-shadow:0 0 20px 6px rgba(255,66,66,.28)}
+  }
+  .alert-card .ac-icon{font-size:20px; margin-bottom:5px; display:block}
+  .alert-card .ac-title{
+    font-size:11px; font-weight:700; letter-spacing:.18em;
+    text-transform:uppercase; margin-bottom:3px;
+  }
+  .alert-card.green .ac-title{color:var(--green)}
+  .alert-card.amber .ac-title{color:var(--amber)}
+  .alert-card.red .ac-title{color:var(--red)}
+  .alert-card .ac-body{font-size:10px; color:var(--muted); letter-spacing:.06em; line-height:1.5}
+
+  /* Scrollable content body */
+  .eng-body{
+    flex:1; overflow-y:auto; overflow-x:hidden;
+    scrollbar-width:thin; scrollbar-color:var(--line) transparent;
+  }
+
+  /* Sections */
+  .esec{
+    padding:12px 14px 14px;
+    border-bottom:1px solid var(--line);
+  }
+  .esec-title{
+    font-size:10px; letter-spacing:.22em; color:var(--muted);
+    text-transform:uppercase; margin-bottom:8px;
+    display:flex; justify-content:space-between; align-items:center;
+  }
+  .esec-title .badge-new{
+    font-size:9px; padding:2px 7px; border-radius:4px;
+    background:rgba(34,211,238,.15); color:var(--cyan);
+    border:1px solid rgba(34,211,238,.3); letter-spacing:.1em;
+  }
+
+  /* V2V packet syntax */
+  .pkt-block{
+    background:rgba(5,7,13,.7); border:1px solid var(--line);
+    border-radius:6px; padding:10px 12px;
+    font-size:11px; line-height:1.7;
+    white-space:pre; overflow-x:auto;
+    opacity:0; transition:opacity .5s;
+    scrollbar-width:thin; scrollbar-color:var(--line) transparent;
+  }
+  .pkt-block.visible{opacity:1}
+  .k{color:var(--cyan)} .s{color:var(--green)}
+  .n{color:#fb923c} .c{color:var(--muted)} .ok{color:var(--green)}
+
+  /* Trajectory stats */
+  .stat-row{
+    display:flex; justify-content:space-between; align-items:center;
+    font-size:11px; padding:5px 0;
+    border-bottom:1px dotted rgba(92,107,133,.2);
+  }
+  .stat-row:last-child{border-bottom:none}
+  .stat-row .sk{color:var(--muted); letter-spacing:.1em}
+  .stat-row .sv{font-weight:700; letter-spacing:.06em}
+  .sv.red{color:var(--red)} .sv.amber{color:var(--amber)} .sv.green{color:var(--green)}
+  .sv.muted{color:var(--muted)}
+
+  /* Footer */
+  .efoot{
+    padding:10px 14px; font-size:9px; letter-spacing:.16em;
+    color:var(--muted); text-transform:uppercase;
+    border-top:1px solid var(--line);
+    flex-shrink:0;
+  }
+
+  /* Fade overlay for reset */
+  #fade{
+    position:fixed; inset:0; background:#000;
+    opacity:0; pointer-events:none;
+    transition:opacity .8s;
+    z-index:999;
+  }
+  #fade.black{opacity:1}
+</style>
+</head>
+<body>
+
+<div id="fade"></div>
+
+<div class="stage">
+  <!-- Canvas HUD -->
+  <div class="hud">
+    <canvas id="road"></canvas>
+    <div class="hud-overlay">
+      <div class="topbar">
+        <div class="badge-fcw"><span class="dot"></span>⚡ Trajectory Forecast &middot; FCW</div>
+        <div class="phase-tag" id="phaseTag">NORMAL</div>
+      </div>
+      <!-- spacer so topbar and nothing else for overlay content -->
+    </div>
+  </div>
+
+  <!-- Right panel -->
+  <div class="engine">
+    <div class="eng-header">
+      <h2>Trajectory Forecast &amp; FCW</h2>
+      <div class="sub">Feature &middot; Dead-reckoning &middot; HMAC-SHA256</div>
+    </div>
+
+    <div id="alertCard" class="alert-card green" style="margin-bottom:4px">
+      <span class="ac-icon" id="acIcon">✅</span>
+      <div class="ac-title" id="acTitle">ALL CLEAR — Monitoring V2V traffic</div>
+      <div class="ac-body" id="acBody">3 vehicles nominal &middot; road ahead clear</div>
+    </div>
+
+    <div class="eng-body">
+
+      <!-- V2V Packet section -->
+      <div class="esec" id="pktSec" style="display:none">
+        <div class="esec-title">
+          <span>V2V Packet · REAR_CAR → FRONT_CAR</span>
+          <span class="badge-new">LIVE</span>
+        </div>
+        <div class="pkt-block" id="pktBlock">{
+  <span class="k">"device_id"</span>: <span class="s">"REAR_CAR"</span>,
+  <span class="k">"system_alert_level"</span>: <span class="n">1</span>,
+  <span class="k">"proxy_perception"</span>: {
+    <span class="k">"target_est_speed"</span>: <span class="n">120.0</span>,
+    <span class="k">"target_est_heading_deg"</span>: <span class="n">335.0</span>,
+    <span class="k">"target_est_latitude"</span>: <span class="n">18.5232</span>,
+    <span class="k">"target_est_longitude"</span>: <span class="n">73.8551</span>
+  },
+  <span class="k">"auth_hash"</span>: <span class="s">"b7f2...a341"</span> <span class="ok">✓</span>
+}</div>
+      </div>
+
+      <!-- Trajectory stats -->
+      <div class="esec" id="statSec" style="display:none">
+        <div class="esec-title"><span>Trajectory Analysis</span></div>
+        <div class="stat-row">
+          <span class="sk">Rogue speed</span>
+          <span class="sv red" id="statSpeed">120 km/h</span>
+        </div>
+        <div class="stat-row">
+          <span class="sk">Predicted TTC</span>
+          <span class="sv red" id="statTTC">2.8 s</span>
+        </div>
+        <div class="stat-row">
+          <span class="sk">Intercept distance</span>
+          <span class="sv amber" id="statDist">~45 m</span>
+        </div>
+        <div class="stat-row">
+          <span class="sk">Evasive action</span>
+          <span class="sv muted" id="statAction">NONE</span>
+        </div>
+      </div>
+
+      <!-- Spacer -->
+      <div style="height:8px"></div>
+    </div>
+
+    <div class="efoot">0 servers &middot; 0 cloud &middot; P2P V2V only</div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+// ---- Canvas setup ----------------------------------------------------------
+const cv = document.getElementById("road");
+const ctx = cv.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+
+function resize() {
+  DPR = window.devicePixelRatio || 1;
+  W = cv.clientWidth;
+  H = cv.clientHeight;
+  cv.width  = W * DPR;
+  cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener("resize", resize);
+resize();
+
+// ---- Road geometry ---------------------------------------------------------
+// Top-down view. Road centered horizontally, 3 lanes.
+// Lane 0 = left, lane 1 = middle, lane 2 = right.
+const LANE_W   = 82;   // px per lane
+const ROAD_W   = LANE_W * 3;
+const LAT_PX_PER_M = LANE_W / 3.5;  // lateral scale: standard 3.5 m lane = 82 px
+let ROAD_L;  // left edge x of road (computed in draw)
+let ROAD_R;  // right edge x
+
+function roadLeft()  { return (W - ROAD_W) / 2; }
+function laneX(lane) { return roadLeft() + LANE_W * lane + LANE_W / 2; }
+
+// ---- Timing & phases -------------------------------------------------------
+const TOTAL   = 22000; // ms
+const PHASES  = [
+  { name:"NORMAL",      start:0,     end:4000  },
+  { name:"APPROACHING", start:4000,  end:8000  },
+  { name:"DETECTED",    start:8000,  end:10000 },
+  { name:"TRAJECTORY",  start:10000, end:13000 },
+  { name:"WARNING",     start:13000, end:16000 },
+  { name:"CLEAR",       start:16000, end:20000 },
+  { name:"RESET",       start:20000, end:22000 },
+];
+
+function getPhaseName(t) {
+  for (const p of PHASES) if (t >= p.start && t < p.end) return p.name;
+  return "RESET";
+}
+
+// ---- Lane dash scroll -------------------------------------------------------
+let dashOffset = 0;
+const DASH_LEN   = 36;
+const DASH_GAP   = 28;
+const DASH_CYCLE = DASH_LEN + DASH_GAP;
+
+// ---- Vehicle state ---------------------------------------------------------
+// Y positions: cars drive upward (decreasing y). Road fills canvas height.
+// We keep logical Y where 0 = top, H = bottom (screen coordinates).
+// Cars cruise upward so their Y decreases with time at ~60km/h visual speed.
+// We keep them stable by scrolling the road instead (dashOffset handles motion).
+
+// Fixed Y positions for FRONT and REAR (screen-stable, road scrolls under them)
+function frontY() { return H * 0.30; }
+function rearY()  { return H * 0.58; }
+
+// ROGUE enters from bottom at y=H+80, drives upward (toward smaller y)
+// Visual speed: at 120 km/h it's 2x faster than the normal 60 km/h cars.
+// We represent relative speed vs road scroll.
+
+// State
+const state = {
+  phase: "NORMAL",
+  t: 0,          // ms within cycle
+
+  // FRONT_CAR
+  frontLane: 1,       // current lane (can be 0 or 1)
+  frontLaneTarget: 1,
+  frontX: 0,          // actual x (interpolated)
+
+  // REAR_CAR
+  rearLane: 0,
+
+  // ROGUE
+  rogueY: 9999,    // placed below screen; corrected on first frame via NORMAL reset
+  rogueLane: 2,    // float, drifts
+  rogueAngle: 0,   // rotation rad
+  rogueFlash: false,
+
+  // V2V packet animation
+  packetActive: false,
+  packetT: 0,      // 0..1 progress from REAR to FRONT
+  packetX: 0,
+  packetY: 0,
+  packetTrail: [],
+
+  // Trajectory arc
+  trajectoryAlpha: 0,
+
+  // Computed evasion distance (set at TRAJECTORY phase start)
+  evadeMeters: 0,
+
+  // Warning flash
+  warnFlash: false,
+};
+
+// Flashing lights for ROGUE (100ms toggle)
+let rogueFlashTimer = 0;
+
+// ---- Message overlay -------------------------------------------------------
+let msgText = "";
+let msgAlpha = 0;
+
+// ---- Right panel state -----------------------------------------------------
+const ALERT_STATES = {
+  NORMAL:      { cls:"green", icon:"✅", title:"ALL CLEAR — Monitoring V2V traffic",
+                  body:"3 vehicles nominal · road ahead clear" },
+  APPROACHING: { cls:"amber", icon:"⚡", title:"ROGUE VEHICLE DETECTED — Calculating risk...",
+                  body:"Brake-failed vehicle at 120 km/h entering lane 1" },
+  DETECTED:    { cls:"amber", icon:"📡", title:"V2V PACKET RECEIVED — REAR_CAR broadcasting rogue data",
+                  body:"Dead-reckoning active · HMAC-SHA256 verified" },
+  TRAJECTORY:  { cls:"red",   icon:"⚠️", title:"TRAJECTORY INTERSECTS — Collision in 2.8s at 45m",
+                  body:"Rogue path projects directly onto FRONT_CAR position" },
+  WARNING:     { cls:"red",   icon:"🚨", title:"COLLISION WARNING — EVADE LEFT NOW",
+                  body:"Issuing FCW · FRONT_CAR executing evasive maneuver" },
+  CLEAR:       { cls:"green", icon:"✅", title:"COLLISION AVOIDED — Evasive action successful",
+                  body:"ROGUE passed through vacated lane · threat neutralized" },
+  RESET:       { cls:"green", icon:"✅", title:"ALL CLEAR — Monitoring V2V traffic",
+                  body:"3 vehicles nominal · road ahead clear" },
+};
+
+function updatePanel(phase) {
+  const a = ALERT_STATES[phase] || ALERT_STATES.NORMAL;
+  const card = document.getElementById("alertCard");
+  card.className = "alert-card " + a.cls;
+  document.getElementById("acIcon").textContent   = a.icon;
+  document.getElementById("acTitle").textContent  = a.title;
+  document.getElementById("acBody").textContent   = a.body;
+
+  const pktSec  = document.getElementById("pktSec");
+  const pktBlock = document.getElementById("pktBlock");
+  const statSec = document.getElementById("statSec");
+
+  const showPkt  = ["DETECTED","TRAJECTORY","WARNING","CLEAR"].includes(phase);
+  const showStat = ["TRAJECTORY","WARNING","CLEAR"].includes(phase);
+
+  pktSec.style.display  = showPkt  ? "" : "none";
+  statSec.style.display = showStat ? "" : "none";
+
+  if (showPkt) {
+    requestAnimationFrame(() => { pktBlock.classList.add("visible"); });
+  } else {
+    pktBlock.classList.remove("visible");
+  }
+
+  // evasive action label
+  const actionEl = document.getElementById("statAction");
+  if (phase === "TRAJECTORY") {
+    actionEl.textContent = "CALCULATING...";
+    actionEl.className = "sv amber";
+    // Override body with computed evasion preview
+    document.getElementById("acBody").textContent =
+      `Rogue trajectory projects onto FRONT_CAR · min evasion ${state.evadeMeters.toFixed(1)} m left`;
+  } else if (phase === "WARNING") {
+    actionEl.textContent = `EVADE LEFT ${state.evadeMeters.toFixed(1)} m`;
+    actionEl.className = "sv amber";
+    // Override title with computed value
+    document.getElementById("acTitle").textContent =
+      `COLLISION WARNING — EVADE LEFT ${state.evadeMeters.toFixed(1)} m NOW`;
+  } else if (phase === "CLEAR") {
+    actionEl.textContent = "CLEAR";
+    actionEl.className = "sv green";
+  } else {
+    actionEl.textContent = "NONE";
+    actionEl.className = "sv muted";
+  }
+
+  document.getElementById("phaseTag").textContent = phase;
+}
+
+// ---- Drawing helpers -------------------------------------------------------
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function drawCar(cx, cy, angle, color, label, glowColor, extraDraw) {
+  const CW = 28, CH = 48;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+
+  // Glow
+  ctx.shadowColor  = glowColor || color;
+  ctx.shadowBlur   = 18;
+
+  // Body
+  ctx.fillStyle = color;
+  roundRect(-CW/2, -CH/2, CW, CH, 5);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // Border
+  ctx.strokeStyle = "rgba(255,255,255,0.2)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Front arrow / windshield
+  ctx.fillStyle = "rgba(0,0,0,0.4)";
+  roundRect(-CW/2 + 4, -CH/2 + 4, CW - 8, 14, 3);
+  ctx.fill();
+
+  // Front indicator triangle
+  ctx.fillStyle = "rgba(255,255,255,0.55)";
+  ctx.beginPath();
+  ctx.moveTo(0, -CH/2 - 6);
+  ctx.lineTo(-5, -CH/2 + 1);
+  ctx.lineTo(5, -CH/2 + 1);
+  ctx.closePath();
+  ctx.fill();
+
+  if (extraDraw) extraDraw(CW, CH);
+
+  ctx.restore();
+
+  // Label above car (in screen space, unrotated)
+  ctx.fillStyle  = "rgba(219,230,245,0.9)";
+  ctx.font       = "bold 10px ui-monospace,Consolas,monospace";
+  ctx.textAlign  = "center";
+  ctx.textBaseline = "bottom";
+  const labelY = cy - CH/2 - 10;
+  ctx.fillText(label, cx, labelY);
+}
+
+function drawRogueFlashLights(CW, CH, flashOn) {
+  // Two lights at front corners
+  const lx = -CW/2 + 3, rx = CW/2 - 3, fy = -CH/2 + 3;
+  const col = flashOn ? "#ff2222" : "#330000";
+  const glow = flashOn ? 12 : 0;
+
+  ctx.shadowColor = "#ff0000";
+  ctx.shadowBlur  = glow;
+
+  ctx.fillStyle = col;
+  ctx.beginPath(); ctx.arc(lx, fy, 3.5, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(rx, fy, 3.5, 0, Math.PI*2); ctx.fill();
+
+  ctx.shadowBlur = 0;
+}
+
+// Draw dotted red trajectory arc from roguePos in rogue's direction
+function drawTrajectory(rogueX, rogueY, rogueAngle, alpha) {
+  if (alpha <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  const steps = 28;
+  const stepSize = 16;
+
+  // Direction: rogue is heading "north" (angle ~0 + drift angle)
+  // Project forward dots along that direction
+  const dx = Math.sin(rogueAngle);
+  const dy = -Math.cos(rogueAngle);  // upward
+
+  for (let i = 1; i <= steps; i++) {
+    const px = rogueX + dx * stepSize * i;
+    const py = rogueY + dy * stepSize * i;
+    if (py < 0) break;
+
+    const r = 3 + i * 0.12;
+    const a = Math.max(0, 1 - i / steps * 0.6);
+    ctx.fillStyle = `rgba(255,66,66,${a})`;
+    if (i % 2 === 0) {
+      ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI*2); ctx.fill();
+    } else {
+      // dashes as small lines
+      ctx.strokeStyle = `rgba(255,66,66,${a * 0.7})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(px - dx*4, py - dy*4);
+      ctx.lineTo(px + dx*4, py + dy*4);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  ctx.restore();
+}
+
+// V2V packet dot with trail
+function drawPacket(x, y, trail) {
+  // Trail
+  for (let i = 0; i < trail.length; i++) {
+    const a = (i / trail.length) * 0.55;
+    const r = 2 + (i / trail.length) * 3;
+    ctx.beginPath();
+    ctx.arc(trail[i].x, trail[i].y, r, 0, Math.PI*2);
+    ctx.fillStyle = `rgba(34,211,238,${a})`;
+    ctx.fill();
+  }
+  // Main dot
+  ctx.shadowColor = "var(--cyan)";
+  ctx.shadowBlur  = 14;
+  ctx.fillStyle   = "#22d3ee";
+  ctx.beginPath();
+  ctx.arc(x, y, 6, 0, Math.PI*2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // Ring
+  ctx.strokeStyle = "rgba(34,211,238,0.4)";
+  ctx.lineWidth   = 1.5;
+  ctx.beginPath();
+  ctx.arc(x, y, 11, 0, Math.PI*2);
+  ctx.stroke();
+}
+
+// ---- Main draw -------------------------------------------------------------
+function lerp(a, b, t) { return a + (b - a) * t; }
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function easeInOut(t) { return t < 0.5 ? 2*t*t : -1+(4-2*t)*t; }
+
+let lastTime   = 0;
+let cycleStart = 0;
+let prevPhase  = "";
+let rogueEnterY = 0;  // set when ROGUE first appears
+
+function frame(now) {
+  requestAnimationFrame(frame);
+
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  lastTime = now;
+
+  if (!cycleStart) cycleStart = now;
+  const t = (now - cycleStart) % TOTAL; // 0..TOTAL
+
+  // Phase
+  const phase = getPhaseName(t);
+
+  if (phase !== prevPhase) {
+    prevPhase = phase;
+
+    // Compute evasion geometry at TRAJECTORY start so updatePanel can read it
+    if (phase === "TRAJECTORY") {
+      const d         = state.rogueY - frontY();                    // px ROGUE must travel to reach FRONT
+      const rogueX    = laneX(state.rogueLane);
+      const interceptX = rogueX + d * Math.tan(state.rogueAngle);   // where ROGUE arrives laterally
+      // Minimum clearance: one car body width (28 px) + 1 m real-world safety buffer
+      const minClearPx = 28 + LAT_PX_PER_M;
+      const evadePx    = state.frontX - (interceptX - minClearPx);  // how far left FRONT must move
+      state.evadeMeters = Math.round(Math.max(1.5, evadePx / LAT_PX_PER_M) * 10) / 10;
+    }
+
+    updatePanel(phase);
+
+    if (phase === "NORMAL") {
+      // reset rogue
+      rogueEnterY = H + 80;
+      state.rogueY = rogueEnterY;
+      state.rogueLane = 2;
+      state.rogueAngle = 0;
+      state.frontLane = 1;
+      state.frontLaneTarget = 1;
+      state.frontX = laneX(1);
+      state.rearLane = 0;
+      state.packetActive = false;
+      state.trajectoryAlpha = 0;
+    }
+    if (phase === "DETECTED") {
+      state.packetActive = true;
+      state.packetT = 0;
+      state.packetTrail = [];
+    }
+    if (phase === "WARNING") {
+      state.frontLaneTarget = 0;
+    }
+    if (phase === "CLEAR") {
+      state.trajectoryAlpha = 1; // will fade
+    }
+  }
+
+  // ---- Physics per phase ---------------------------------------------------
+
+  // Phase local t in [0..1]
+  const phInfo  = PHASES.find(p => p.name === phase) || PHASES[0];
+  const phDur   = phInfo.end - phInfo.start;
+  const phT     = clamp((t - phInfo.start) / phDur, 0, 1);
+
+  // Road scroll: 60 km/h = ~16.67 m/s. Scale: 1 m ~ 2 px. So ~33 px/s.
+  const roadSpeed = 33; // px/s for normal cars (60 km/h)
+  dashOffset = (dashOffset + roadSpeed * dt) % DASH_CYCLE;
+
+  // ROGUE Y: relative speed vs road = 60 km/h extra at 120. So visual is +33px/s more upward.
+  const rogueExtraSpeed = 33; // px/s extra over road scroll
+  let rogueVisualSpeed  = rogueExtraSpeed;
+
+  if (phase === "NORMAL") {
+    // Rogue entering from bottom, already at 120 km/h visually faster
+    state.rogueY -= rogueVisualSpeed * dt;
+    state.rogueLane = 2;
+    state.rogueAngle = 0;
+  } else if (phase === "APPROACHING") {
+    // Drifting from lane 2 toward lane 1, angling ~18 deg
+    rogueVisualSpeed = rogueExtraSpeed * 1.3;
+    state.rogueY -= rogueVisualSpeed * dt;
+    // Drift lane linearly
+    state.rogueLane = lerp(2, 1.05, easeInOut(phT));
+    // Angle: tilt toward left
+    state.rogueAngle = lerp(0, -0.31, easeInOut(phT)); // ~18 deg
+  } else if (phase === "DETECTED") {
+    rogueVisualSpeed = rogueExtraSpeed * 1.3;
+    state.rogueY -= rogueVisualSpeed * dt;
+    state.rogueLane = lerp(1.05, 1.0, phT);
+    state.rogueAngle = lerp(-0.31, -0.2, phT);
+    // packet animation
+    if (state.packetActive) {
+      state.packetT = clamp(state.packetT + dt * 0.55, 0, 1);
+      const px = lerp(laneX(0), laneX(1), easeInOut(state.packetT)); // REAR (lane 0) → FRONT (lane 1)
+      const py = lerp(rearY(), frontY(), easeInOut(state.packetT));
+      state.packetTrail.push({ x: px, y: py });
+      if (state.packetTrail.length > 18) state.packetTrail.shift();
+      state.packetX = px;
+      state.packetY = py;
+      if (state.packetT >= 1) state.packetActive = false;
+    }
+  } else if (phase === "TRAJECTORY") {
+    state.rogueY -= rogueVisualSpeed * dt;
+    state.rogueLane = 1.0;
+    state.rogueAngle = lerp(-0.2, -0.05, phT);
+    state.trajectoryAlpha = clamp(state.trajectoryAlpha + dt * 1.2, 0, 1);
+  } else if (phase === "WARNING") {
+    state.rogueY -= rogueVisualSpeed * dt;
+    state.rogueLane = 1.0;
+    state.rogueAngle = lerp(-0.05, 0.0, phT);
+    state.trajectoryAlpha = 1;
+    // FRONT_CAR moves left
+    const targetX = laneX(0);
+    state.frontX = lerp(state.frontX, targetX, clamp(dt * 2.5, 0, 1));
+    state.frontLane = 0;
+  } else if (phase === "CLEAR") {
+    state.rogueY -= rogueVisualSpeed * dt;
+    state.rogueLane = 1.0;
+    state.rogueAngle = 0;
+    // Fade trajectory
+    state.trajectoryAlpha = clamp(state.trajectoryAlpha - dt * 0.6, 0, 1);
+    // FRONT_CAR stays in lane 0
+    state.frontX = lerp(state.frontX, laneX(0), clamp(dt * 1.5, 0, 1));
+  } else if (phase === "RESET") {
+    // Fade to black then restart
+    const fadeEl = document.getElementById("fade");
+    fadeEl.classList.add("black");
+    if (phT > 0.6) {
+      // Hard reset positions
+      state.rogueY = H + 80;
+      state.rogueLane = 2;
+      state.rogueAngle = 0;
+      state.frontLane = 1;
+      state.frontX = laneX(1);
+      state.trajectoryAlpha = 0;
+      state.packetActive = false;
+      state.packetTrail = [];
+    }
+    if (phT > 0.85) {
+      fadeEl.classList.remove("black");
+    }
+  } else {
+    const fadeEl = document.getElementById("fade");
+    fadeEl.classList.remove("black");
+  }
+
+  // Rogue flash (every 100ms)
+  rogueFlashTimer += dt * 1000;
+  if (rogueFlashTimer > 100) {
+    rogueFlashTimer -= 100;
+    state.rogueFlash = !state.rogueFlash;
+  }
+
+  // Smooth frontX when in lane 1
+  if (phase === "NORMAL" || phase === "APPROACHING" || phase === "DETECTED" || phase === "TRAJECTORY") {
+    state.frontX = lerp(state.frontX, laneX(1), clamp(dt * 4, 0, 1));
+  }
+
+  // ---- Render --------------------------------------------------------------
+  drawScene(phase, phT);
+}
+
+function drawScene(phase, phT) {
+  // Background
+  ctx.fillStyle = "#04060b";
+  ctx.fillRect(0, 0, W, H);
+
+  const rl = roadLeft();
+
+  // Road surface
+  const roadGrad = ctx.createLinearGradient(rl, 0, rl + ROAD_W, 0);
+  roadGrad.addColorStop(0,    "#0c1522");
+  roadGrad.addColorStop(0.5,  "#101926");
+  roadGrad.addColorStop(1,    "#0c1522");
+  ctx.fillStyle = roadGrad;
+  ctx.fillRect(rl, 0, ROAD_W, H);
+
+  // Road edges (cyan glow lines)
+  ctx.strokeStyle = "rgba(34,211,238,0.4)";
+  ctx.lineWidth   = 2;
+  ctx.shadowColor = "rgba(34,211,238,0.3)";
+  ctx.shadowBlur  = 8;
+  ctx.beginPath(); ctx.moveTo(rl, 0); ctx.lineTo(rl, H); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(rl + ROAD_W, 0); ctx.lineTo(rl + ROAD_W, H); ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // Lane dividers (dashed white, scrolling)
+  ctx.strokeStyle = "rgba(226,240,255,0.22)";
+  ctx.lineWidth   = 2;
+  ctx.setLineDash([DASH_LEN, DASH_GAP]);
+  ctx.lineDashOffset = -dashOffset;
+
+  for (let lane = 1; lane <= 2; lane++) {
+    const x = rl + LANE_W * lane;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  ctx.lineDashOffset = 0;
+
+  // Subtle ambient road glow strips
+  for (let lane = 0; lane < 3; lane++) {
+    const lx = rl + LANE_W * lane;
+    const g = ctx.createLinearGradient(lx, 0, lx + LANE_W, 0);
+    g.addColorStop(0,   "rgba(34,211,238,0)");
+    g.addColorStop(0.5, "rgba(34,211,238,0.025)");
+    g.addColorStop(1,   "rgba(34,211,238,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(lx, 0, LANE_W, H);
+  }
+
+  // ---- ROGUE car -----------------------------------------------------------
+  const rogueX   = rl + LANE_W * state.rogueLane + LANE_W / 2;
+  const rogueY   = state.rogueY;
+  const rogueAng = state.rogueAngle;
+  const flashOn  = state.rogueFlash;
+
+  // Only draw if on screen
+  if (rogueY > -80 && rogueY < H + 80) {
+    // Trajectory (behind rogue car in z-order so car draws on top)
+    const showTraj = ["TRAJECTORY","WARNING","CLEAR"].includes(phase);
+    if (showTraj || state.trajectoryAlpha > 0) {
+      drawTrajectory(rogueX, rogueY, rogueAng, state.trajectoryAlpha);
+    }
+
+    drawCar(rogueX, rogueY, rogueAng, "#cc2222", "ROGUE", "#ff4242",
+      (CW, CH) => drawRogueFlashLights(CW, CH, flashOn)
+    );
+  }
+
+  // ---- FRONT_CAR -----------------------------------------------------------
+  const fy = frontY();
+  drawCar(state.frontX, fy, 0, "#16803a", "FRONT_CAR", "#22c55e", null);
+
+  // ---- REAR_CAR ------------------------------------------------------------
+  const ry = rearY();
+  drawCar(laneX(state.rearLane), ry, 0, "#1d4ed8", "REAR_CAR", "#38bdf8", null);
+
+  // ---- V2V packet dot ------------------------------------------------------
+  if (state.packetActive || (phase === "DETECTED" && state.packetT < 1)) {
+    drawPacket(state.packetX, state.packetY, state.packetTrail);
+  }
+  // Also show a static arrived glow when fully delivered
+  if (phase === "TRAJECTORY" || phase === "WARNING") {
+    // Small cyan pulse near FRONT_CAR to show packet received
+    const pa = 0.4 + 0.3 * Math.sin(lastTime * 0.006 || 0);
+    ctx.save();
+    ctx.globalAlpha = pa;
+    ctx.strokeStyle = "#22d3ee";
+    ctx.lineWidth   = 1.5;
+    ctx.beginPath();
+    ctx.arc(state.frontX, fy, 36, 0, Math.PI*2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // ---- Phase overlay messages ----------------------------------------------
+  if (phase === "WARNING") {
+    ctx.save();
+    const flash = Math.floor(lastTime / 500) % 2 === 0;
+    if (flash) {
+      ctx.fillStyle = "rgba(255,66,66,0.12)";
+      ctx.fillRect(0, 0, W, H);
+    }
+    ctx.font          = "bold 22px system-ui,sans-serif";
+    ctx.textAlign     = "center";
+    ctx.textBaseline  = "middle";
+    ctx.fillStyle     = "#ff4242";
+    ctx.shadowColor   = "#ff4242";
+    ctx.shadowBlur    = 24;
+    ctx.fillText("⚠  COLLISION WARNING — EVADE LEFT", W/2, H - 60);
+    ctx.shadowBlur    = 0;
+    ctx.restore();
+  }
+
+  if (phase === "CLEAR") {
+    ctx.save();
+    const a = clamp(phT * 2, 0, 1);
+    ctx.font         = "bold 18px system-ui,sans-serif";
+    ctx.textAlign    = "center";
+    ctx.textBaseline = "middle";
+    ctx.globalAlpha  = a;
+    ctx.fillStyle    = "#22c55e";
+    ctx.shadowColor  = "#22c55e";
+    ctx.shadowBlur   = 20;
+    ctx.fillText("✓  COLLISION AVOIDED", W/2, H - 60);
+    ctx.shadowBlur   = 0;
+    ctx.restore();
+  }
+
+  // ---- Speed labels next to cars -------------------------------------------
+  ctx.font          = "10px ui-monospace,Consolas,monospace";
+  ctx.textBaseline  = "middle";
+  ctx.fillStyle     = "rgba(92,107,133,0.85)";
+  ctx.textAlign     = "left";
+
+  // FRONT_CAR speed
+  ctx.fillText("60 km/h", state.frontX + 20, fy);
+  // REAR_CAR speed
+  ctx.fillText("60 km/h", laneX(state.rearLane) + 20, ry);
+  // ROGUE speed
+  if (rogueY > -40 && rogueY < H + 40) {
+    ctx.fillStyle = "rgba(255,100,100,0.9)";
+    ctx.fillText("120 km/h", rogueX + 20, rogueY);
+  }
+}
+
+// ---- Animate right panel TTC (count down from TRAJECTORY phase) -----------
+function animPanel() {
+  const ttcEl = document.getElementById("statTTC");
+  const phase = document.getElementById("phaseTag").textContent;
+  if (phase === "TRAJECTORY" || phase === "WARNING") {
+    const base = 2.8;
+    const drift = 0.3 * Math.sin(Date.now() * 0.003);
+    ttcEl.textContent = Math.max(0, base + drift).toFixed(1) + " s";
+  }
+  requestAnimationFrame(animPanel);
+}
+
+// ---- Boot ------------------------------------------------------------------
+updatePanel("NORMAL");
+requestAnimationFrame(frame);
+requestAnimationFrame(animPanel);
+</script>
+</body>
+</html>

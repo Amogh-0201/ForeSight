@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ForeSight — Swarm Monitor (observer)</title>
+<!-- Self-contained, offline god-view. No external requests. Passive observer only. -->
+<style>
+  :root {
+    --amber:#EF6C00; --red:#D32F2F; --road:#0353A4;
+    --bg:#0e1116; --panel:#171c24; --ink:#e8edf4; --muted:#8a97a8;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif; }
+  header { display:flex; align-items:baseline; gap:14px; padding:12px 18px;
+           background:var(--panel); border-bottom:1px solid #262d38; }
+  header h1 { font-size:18px; margin:0; letter-spacing:.5px; }
+  header .obs { color:#ffcf6b; font-size:12px; font-weight:700;
+                border:1px solid #6a5320; border-radius:6px; padding:2px 8px; }
+  header .status { margin-left:auto; font-size:12px; color:var(--muted); }
+  header .dot { display:inline-block; width:9px; height:9px; border-radius:50%;
+                background:#c0392b; margin-right:6px; }
+  header .dot.live { background:#2ecc71; }
+  .wrap { display:grid; grid-template-columns:1fr 320px; grid-template-rows:1fr;
+          gap:14px; padding:14px; height:calc(100vh - 58px); }
+  .panel { min-height:0; overflow:auto; }
+  .mapcard { background:var(--panel); border-radius:10px; padding:10px;
+             display:flex; flex-direction:column; min-height:0; }
+  .mapcard .canvaswrap { flex:1; min-height:0; }
+  canvas { width:100%; height:100%; display:block; border-radius:6px; background:#0b0e13; }
+  .box { background:var(--panel); border-radius:10px; padding:12px 14px; margin-bottom:14px; }
+  .box h2 { font-size:12px; text-transform:uppercase; letter-spacing:1px; color:var(--muted); margin:0 0 8px; }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th,td { text-align:left; padding:5px 6px; border-bottom:1px solid #232a34; }
+  th { color:var(--muted); }
+  .warn { color:#fff; background:var(--red); padding:1px 7px; border-radius:999px; font-weight:700; font-size:11px; }
+  .ok { color:var(--muted); }
+  #log { list-style:none; margin:0; padding:0; font-size:12px; }
+  #log li { padding:4px 2px; border-bottom:1px solid #232a34; }
+  #log .empty { color:var(--muted); }
+  .legend { display:flex; gap:16px; font-size:12px; color:var(--muted); margin-top:8px; }
+  .legend span { display:inline-flex; align-items:center; gap:6px; }
+  .swatch { width:12px; height:12px; border-radius:50%; display:inline-block; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ForeSight — Swarm Monitor</h1>
+  <span class="obs">observer only — not part of the network</span>
+  <span class="status"><span class="dot" id="dot"></span><span id="conn">connecting…</span></span>
+</header>
+
+<div class="wrap">
+  <div class="mapcard">
+    <div class="canvaswrap"><canvas id="map"></canvas></div>
+    <div class="legend">
+      <span><i class="swatch" style="background:#3aa0ff"></i>vehicles</span>
+      <span><i class="swatch" style="border:2px solid var(--amber)"></i>pending</span>
+      <span><i class="swatch" style="background:var(--red)"></i>confirmed</span>
+      <span><i class="swatch" style="background:var(--road)"></i>road</span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="box">
+      <h2>Vehicles</h2>
+      <table><thead><tr><th>ID</th><th>Type</th><th>Warning</th></tr></thead>
+      <tbody id="vtable"><tr><td colspan="3" class="ok">waiting for vehicles…</td></tr></tbody></table>
+    </div>
+    <div class="box">
+      <h2>Confirmed / Pending Hazards</h2>
+      <table><thead><tr><th>Grid</th><th>Reporters</th><th>State</th></tr></thead>
+      <tbody id="hztable"><tr><td colspan="3" class="ok">none yet</td></tr></tbody></table>
+    </div>
+    <div class="box">
+      <h2>Sniffed V2V Broadcasts (passive)</h2>
+      <ul id="log"><li class="empty">listening on UDP…</li></ul>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const canvas = $("map"), ctx = canvas.getContext("2d");
+const VCOLORS = ["#3aa0ff", "#59d98e", "#f2c14e", "#c77dff"];
+const PAD = 74;                 // px of breathing room around the fitted road
+let state = null;
+let cssW = 0, cssH = 0;         // canvas size in CSS pixels
+let fit = null;                 // {scale, ox, oy} lat/lng -> px, uniform + zoomed to road
+
+// --- crisp, high-DPI, responsive canvas -----------------------------------
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  cssW = canvas.clientWidth; cssH = canvas.clientHeight;
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);   // draw in CSS-pixel space, rendered sharp
+  render();
+}
+window.addEventListener("resize", resize);
+window.addEventListener("load", resize);
+if (window.ResizeObserver) new ResizeObserver(resize).observe(canvas);
+
+function css(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+
+// Live, read-only link to the monitor server: stream snapshots, reconnect if dropped.
+function connect() {
+  const ws = new WebSocket("ws://" + location.host);
+  ws.onopen  = () => { $("dot").classList.add("live"); $("conn").textContent = "live (read-only)"; };
+  ws.onclose = () => { $("dot").classList.remove("live"); $("conn").textContent = "reconnecting…"; setTimeout(connect, 1000); };
+  ws.onmessage = (ev) => { state = JSON.parse(ev.data); render(); };
+}
+
+// Fit the projection to the ROAD extent (not the whole bounds), uniform scale,
+// so the scene is zoomed in and the winding road fills the frame.
+function computeFit() {
+  const road = (state && state.road) || [];
+  if (road.length < 2 || !cssW) { fit = null; return; }
+  let minLa = 1e9, maxLa = -1e9, minLo = 1e9, maxLo = -1e9;
+  for (const p of road) {
+    minLa = Math.min(minLa, p[0]); maxLa = Math.max(maxLa, p[0]);
+    minLo = Math.min(minLo, p[1]); maxLo = Math.max(maxLo, p[1]);
+  }
+  const latSpan = (maxLa - minLa) || 1e-6, lngSpan = (maxLo - minLo) || 1e-6;
+  const sx = (cssW - 2 * PAD) / lngSpan, sy = (cssH - 2 * PAD) / latSpan;
+  const scale = Math.min(sx, sy);                   // uniform -> circles stay round
+  const ox = (cssW - lngSpan * scale) / 2 - minLo * scale;
+  const oy = (cssH - latSpan * scale) / 2 + maxLa * scale;   // flip Y (north up)
+  fit = { scale, ox, oy };
+}
+function project(lat, lng) {
+  return [fit.ox + lng * fit.scale, fit.oy - lat * fit.scale];
+}
+
+// Smooth the road polyline into a flowing curve (midpoint-quadratic).
+function strokeRoad(pts, width, style) {
+  if (pts.length < 2) return;
+  ctx.lineWidth = width; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  ctx.strokeStyle = style;
+  ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+  if (pts.length === 2) { ctx.lineTo(pts[1][0], pts[1][1]); }
+  else {
+    for (let i = 1; i < pts.length - 1; i++) {
+      const xc = (pts[i][0] + pts[i + 1][0]) / 2, yc = (pts[i][1] + pts[i + 1][1]) / 2;
+      ctx.quadraticCurveTo(pts[i][0], pts[i][1], xc, yc);
+    }
+    ctx.quadraticCurveTo(pts[pts.length - 2][0], pts[pts.length - 2][1],
+                         pts[pts.length - 1][0], pts[pts.length - 1][1]);
+  }
+  ctx.stroke();
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+// Draw a text label in a translucent pill; offset up/down to dodge neighbours.
+function labelPill(text, x, y, color, placed) {
+  ctx.font = "bold 15px system-ui,Segoe UI,sans-serif";
+  const w = ctx.measureText(text).width + 16, h = 24;
+  let lx = x + 16, ly = y - h / 2;
+  for (let guard = 0; guard < 8; guard++) {
+    const clash = placed.some(p => Math.abs(p.x - lx) < w && Math.abs(p.y - ly) < h + 3);
+    if (!clash) break;
+    ly += h + 4;                                   // stack downward if it would overlap
+  }
+  if (lx + w > cssW - 6) lx = x - w - 16;          // flip to the left near the edge
+  placed.push({ x: lx, y: ly, w, h });
+  // leader line from the dot to its label, so the pairing is never ambiguous
+  const ax = lx < x ? lx + w : lx, ay = ly + h / 2;
+  if (Math.hypot(ax - x, ay - y) > 16) {
+    ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.globalAlpha = 0.55;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ax, ay); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  ctx.fillStyle = "rgba(8,12,18,0.82)"; roundRect(lx, ly, w, h, 7); ctx.fill();
+  ctx.strokeStyle = color; ctx.lineWidth = 1.5; roundRect(lx, ly, w, h, 7); ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  ctx.fillText(text, lx + 8, ly + h / 2);
+  return { lx, ly, w, h };
+}
+
+function render() {
+  if (!state) return;
+  drawMap();                                  // may no-op if canvas not sized yet
+  renderVehicles(); renderHazards(); renderLog();   // panels always render
+}
+
+function drawMap() {
+  if (!cssW || !cssH) return;                 // canvas has no size yet — skip safely
+  computeFit();
+  ctx.clearRect(0, 0, cssW, cssH);
+  if (!fit) return;
+
+  const road = (state.road || []).map(p => project(p[0], p[1]));
+  // road: soft dark casing under a bright ribbon, drawn as a smooth curve
+  strokeRoad(road, 22, "rgba(3,40,80,0.55)");
+  strokeRoad(road, 13, css("--road"));
+  strokeRoad(road, 2.5, "rgba(120,180,255,0.5)");
+
+  // hazards
+  for (const hz of state.hazards || []) {
+    const [x, y] = project(hz.lat, hz.lng);
+    const confirmed = hz.state === "CONFIRMED";
+    if (confirmed) {
+      ctx.save(); ctx.shadowColor = "rgba(211,47,47,0.9)"; ctx.shadowBlur = 22;
+      ctx.fillStyle = css("--red"); ctx.beginPath(); ctx.arc(x, y, 15, 0, 7); ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.fillStyle = "rgba(239,108,0,0.18)"; ctx.beginPath(); ctx.arc(x, y, 15, 0, 7); ctx.fill();
+      ctx.strokeStyle = css("--amber"); ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(x, y, 15, 0, 7); ctx.stroke();
+    }
+    ctx.fillStyle = confirmed ? "#fff" : css("--amber");
+    ctx.font = "bold 14px system-ui,sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+    ctx.fillText(hz.reporter_count + "/" + state.threshold, x, y - 24);
+  }
+
+  // vehicles (larger, ringed, with a de-overlapping label pill)
+  const placed = [];
+  (state.vehicles || []).forEach((v, i) => {
+    if (!v.position) return;
+    const [x, y] = project(v.position.lat, v.position.lng);
+    const c = VCOLORS[i % VCOLORS.length];
+    if (v.warning) { ctx.save(); ctx.shadowColor = "rgba(211,47,47,0.9)"; ctx.shadowBlur = 18; }
+    ctx.fillStyle = c; ctx.strokeStyle = v.warning ? css("--red") : "#0b0e13";
+    ctx.lineWidth = v.warning ? 4 : 2.5;
+    ctx.beginPath(); ctx.arc(x, y, 12, 0, 7); ctx.fill(); ctx.stroke();
+    if (v.warning) ctx.restore();
+    const label = v.warning ? v.id + "  ⚠ " + Math.round(v.warning.distance_m) + " m" : v.id;
+    labelPill(label, x, y, v.warning ? css("--red") : c, placed);
+  });
+}
+
+function renderVehicles() {
+  const rows = state.vehicles || [];
+  $("vtable").innerHTML = rows.length
+    ? rows.map(v => "<tr><td>" + v.id + "</td><td>" + (v.type || "") + "</td><td>" +
+        (v.warning ? "<span class='warn'>⚠ " + Math.round(v.warning.distance_m) + " m</span>" : "<span class='ok'>clear</span>") +
+        "</td></tr>").join("")
+    : '<tr><td colspan="3" class="ok">waiting for vehicles…</td></tr>';
+}
+function renderHazards() {
+  const rows = (state.hazards || []).slice().sort((a, b) => a.grid_id.localeCompare(b.grid_id));
+  $("hztable").innerHTML = rows.length
+    ? rows.map(hz => "<tr><td>" + hz.grid_id + "</td><td>" + hz.reporter_count + "/" + state.threshold +
+        "</td><td>" + (hz.state === "CONFIRMED" ? "<span class='warn'>CONFIRMED</span>" : hz.state) + "</td></tr>").join("")
+    : '<tr><td colspan="3" class="ok">none yet</td></tr>';
+}
+function renderLog() {
+  const items = (state.packet_log || []).slice(-10).reverse();
+  $("log").innerHTML = items.length
+    ? items.map(e => "<li>" + e.reporter_id + " → " + e.hazard_type + " @ " + e.grid_id + "</li>").join("")
+    : '<li class="empty">listening on UDP…</li>';
+}
+
+resize();
+connect();
+</script>
+</body>
+</html>

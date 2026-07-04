@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ForeSight — Vehicle Dashboard</title>
+<!--
+  Self-contained, offline dashboard. No external fonts, CDNs, tiles or requests.
+  It connects only to its own node's WebSocket (same host/port it was served from)
+  and draws everything on a <canvas>.
+-->
+<style>
+  :root {
+    --amber: #EF6C00;   /* pending  */
+    --red:   #D32F2F;   /* confirmed */
+    --navy:  #14213D;   /* this vehicle */
+    --road:  #0353A4;   /* road */
+    --bg:    #0e1116;
+    --panel: #171c24;
+    --ink:   #e8edf4;
+    --muted: #8a97a8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+  }
+  header {
+    display: flex; align-items: baseline; gap: 14px;
+    padding: 12px 18px; background: var(--panel); border-bottom: 1px solid #262d38;
+  }
+  header h1 { font-size: 18px; margin: 0; letter-spacing: .5px; }
+  header .type { color: var(--muted); font-size: 13px; }
+  header .status { margin-left: auto; font-size: 12px; color: var(--muted); }
+  header .dot { display:inline-block; width:9px; height:9px; border-radius:50%;
+                background:#c0392b; margin-right:6px; vertical-align:middle; }
+  header .dot.live { background:#2ecc71; }
+  .wrap { display: grid; grid-template-columns: 1fr 340px; gap: 14px; padding: 14px; }
+  .mapcard { position: relative; background: var(--panel); border-radius: 10px; padding: 10px; }
+  canvas { width: 100%; height: auto; display: block; border-radius: 6px; background: #0b0e13; }
+  #banner {
+    position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+    background: var(--red); color: #fff; font-weight: 800; letter-spacing: .4px;
+    padding: 10px 18px; border-radius: 8px; box-shadow: 0 4px 18px rgba(0,0,0,.5);
+    display: none; font-size: 17px;
+  }
+  .panel { display: flex; flex-direction: column; gap: 14px; }
+  .box { background: var(--panel); border-radius: 10px; padding: 12px 14px; }
+  .box h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 1px;
+            color: var(--muted); margin: 0 0 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #232a34; }
+  th { color: var(--muted); font-weight: 600; }
+  .pill { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+  .pill.PENDING   { color: var(--amber); border: 1px solid var(--amber); }
+  .pill.CONFIRMED { color: #fff; background: var(--red); }
+  #log { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+  #log li { padding: 4px 2px; border-bottom: 1px solid #232a34; color: var(--ink); }
+  #log .tx { color: #6fb1ff; } #log .rx { color: var(--muted); }
+  #log .empty { color: var(--muted); }
+  .legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="vid">ForeSight</h1>
+  <span class="type" id="vtype"></span>
+  <span class="status"><span class="dot" id="dot"></span><span id="conn">connecting…</span></span>
+</header>
+
+<div class="wrap">
+  <div class="mapcard">
+    <div id="banner"></div>
+    <canvas id="map" width="760" height="560"></canvas>
+    <div class="legend">
+      <span><i class="swatch" style="background:var(--navy)"></i>this vehicle</span>
+      <span><i class="swatch" style="border:2px solid var(--amber)"></i>pending</span>
+      <span><i class="swatch" style="background:var(--red)"></i>confirmed</span>
+      <span><i class="swatch" style="background:var(--road)"></i>road</span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="box">
+      <h2>Local Hazard Map</h2>
+      <table>
+        <thead><tr><th>Grid</th><th>Type</th><th>Reporters</th><th>State</th></tr></thead>
+        <tbody id="hztable"><tr><td colspan="4" class="empty" style="color:var(--muted)">no hazards yet</td></tr></tbody>
+      </table>
+    </div>
+    <div class="box">
+      <h2>Packet Feed (V2V broadcast)</h2>
+      <ul id="log"><li class="empty">listening…</li></ul>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const canvas = $("map"), ctx = canvas.getContext("2d");
+const W = canvas.width, H = canvas.height, PAD = 46;
+let state = null;
+
+// ---- WebSocket (same host/port the page was served from) ------------------
+function connect() {
+  const ws = new WebSocket("ws://" + location.host);
+  ws.onopen  = () => { $("dot").classList.add("live"); $("conn").textContent = "live"; };
+  ws.onclose = () => {
+    $("dot").classList.remove("live"); $("conn").textContent = "reconnecting…";
+    setTimeout(connect, 1000);
+  };
+  ws.onmessage = (ev) => { state = JSON.parse(ev.data); render(); };
+}
+
+// ---- linear projection: (lat,lng) within bounds -> canvas pixels ----------
+function project(lat, lng) {
+  const b = state.bounds;
+  const x = PAD + (lng - b.min_lng) / (b.max_lng - b.min_lng) * (W - 2 * PAD);
+  const y = PAD + (1 - (lat - b.min_lat) / (b.max_lat - b.min_lat)) * (H - 2 * PAD);
+  return [x, y];
+}
+
+function render() {
+  if (!state) return;
+  $("vid").textContent = state.vehicle_id;
+  $("vtype").textContent = state.vehicle_type || "";
+
+  ctx.clearRect(0, 0, W, H);
+
+  // road
+  const road = state.road || [];
+  if (road.length >= 2) {
+    ctx.strokeStyle = getCSS("--road"); ctx.lineWidth = 6; ctx.lineCap = "round";
+    ctx.beginPath();
+    road.forEach((p, i) => { const [x, y] = project(p[0], p[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.stroke();
+  }
+
+  // hazards
+  for (const hz of state.hazards || []) {
+    const [x, y] = project(hz.lat, hz.lng);
+    if (hz.state === "CONFIRMED") {
+      ctx.fillStyle = getCSS("--red");
+      ctx.beginPath(); ctx.arc(x, y, 11, 0, 7); ctx.fill();
+    } else {
+      ctx.strokeStyle = getCSS("--amber"); ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(x, y, 11, 0, 7); ctx.stroke();
+      ctx.fillStyle = getCSS("--amber"); ctx.font = "bold 12px sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(hz.reporter_count + "/" + state.threshold, x, y - 20);
+    }
+  }
+
+  // this vehicle
+  const p = state.position;
+  if (p) {
+    const [x, y] = project(p.lat, p.lng);
+    ctx.fillStyle = getCSS("--navy"); ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, 8, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.font = "bold 12px sans-serif";
+    ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+    ctx.fillText(state.vehicle_id, x + 12, y - 6);
+  }
+
+  renderBanner();
+  renderTable();
+  renderLog();
+}
+
+function renderBanner() {
+  const w = state.warning, el = $("banner");
+  if (w) {
+    el.textContent = "⚠ HAZARD AHEAD — " + Math.round(w.distance_m) + " m — SLOW DOWN";
+    el.style.display = "block";
+  } else {
+    el.style.display = "none";
+  }
+}
+
+function renderTable() {
+  const rows = (state.hazards || []).slice().sort((a, b) => a.grid_id.localeCompare(b.grid_id));
+  const body = $("hztable");
+  if (!rows.length) { body.innerHTML = '<tr><td colspan="4" style="color:var(--muted)">no hazards yet</td></tr>'; return; }
+  body.innerHTML = rows.map(hz =>
+    "<tr><td>" + hz.grid_id + "</td><td>" + hz.hazard_type + "</td><td>" +
+    hz.reporter_count + "/" + state.threshold + "</td><td><span class='pill " +
+    hz.state + "'>" + hz.state + "</span></td></tr>").join("");
+}
+
+function renderLog() {
+  const items = (state.packet_log || []).slice(-10).reverse();
+  const ul = $("log");
+  if (!items.length) { ul.innerHTML = '<li class="empty">listening…</li>'; return; }
+  ul.innerHTML = items.map(e =>
+    "<li><span class='" + (e.dir === "TX" ? "tx" : "rx") + "'>" + e.dir + "</span> " +
+    e.reporter_id + " → " + e.hazard_type + " @ " + e.grid_id + "</li>").join("");
+}
+
+function getCSS(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+
+connect();
+</script>
+</body>
+</html>
